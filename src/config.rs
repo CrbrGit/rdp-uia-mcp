@@ -37,12 +37,13 @@ pub struct Target {
 #[serde(deny_unknown_fields, default)]
 pub struct Server {
     pub access: Access,
+    pub images: bool,
     pub audit_log: String,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        Self { access: Access::Full, audit_log: String::new() }
+        Self { access: Access::Full, images: false, audit_log: String::new() }
     }
 }
 

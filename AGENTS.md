@@ -4,7 +4,7 @@ MCP server that reads and controls a Windows desktop over RDP as text. `README.m
 
 ## Layout
 
-- `src/mcp.rs` tools and schemas; `src/rdp.rs` RDP session, input and the channel to the helper; `src/ui.rs` text rendering and changes; `src/keys.rs` key names; `src/config.rs` settings.
+- `src/mcp.rs` tools and schemas; `src/rdp.rs` RDP session, input and the channel to the helper; `src/ui.rs` text rendering and changes; `src/keys.rs` key names; `src/screen.rs` screen copy and PNG, used only with `images = true`; `src/config.rs` settings.
 - `helper/helper.ps1` and `helper/helper.cs` run inside the Windows session and are embedded in the program. `helper/probe.ps1` is the original feasibility test, not used by the server.
 
 ## Commands
@@ -13,6 +13,7 @@ MCP server that reads and controls a Windows desktop over RDP as text. `README.m
 docker build -t rdp-mcp-build -f docker/build.Dockerfile docker   # once
 docker/cargo.sh build --locked
 docker/cargo.sh test --locked
+tests/screenshot.py        # live checks of the screenshot tool
 tests/scenario.py          # live checks, about 40 s; needs a configured, disposable Windows machine
 ```
 
@@ -21,7 +22,7 @@ GitHub runs the unit tests, `tests/helper.ps1` on Windows, and the Docker image 
 ## Rules
 
 - Nothing gets installed on Windows: the helper uses only what ships with it (PowerShell 5.1, .NET Framework) and leaves no program or startup entry.
-- The AI reads text. No OCR, and no screenshots by default.
+- The AI reads text. No OCR. The `screenshot` tool is off by default, and no image is ever sent without the AI asking.
 - If antivirus or policy blocks the helper, report `script_blocked`. Never work around it.
 - Tokens matter: keep tool schemas and output short. A unit test limits the schema size.
 - Never commit credentials, host details, libraries or build output. Tests must close only what they opened.
@@ -36,6 +37,7 @@ GitHub runs the unit tests, `tests/helper.ps1` on Windows, and the Docker image 
 - Clipboard access needs an STA thread, both in the helper and in the `shell` runspace.
 - `ironrdp-*` crates are pinned to exact versions that work together. Update them as a group.
 - The helper is started by typing into Win+R, so changes to typing can stop it from starting.
+- Ctrl+Alt+Del is sent as `ctrl+alt+delete`; `ctrl+alt+end` is a shortcut of Microsoft's client only.
 
 ## Releases
 

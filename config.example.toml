@@ -10,4 +10,5 @@ height = 800
 
 [server]
 access = "full"       # "desktop" removes the shell tool
+images = false        # true adds the screenshot tool, see README
 audit_log = ""        # e.g. "~/.local/state/rdp-uia-mcp/audit.jsonl"

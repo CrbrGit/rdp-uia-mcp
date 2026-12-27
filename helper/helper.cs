@@ -55,7 +55,7 @@ public static class H {
     object id = q["id"]; string op = (string)q["op"]; Dictionary<string, object> a = (Dictionary<string, object>)q["args"];
     object ok = null; string code = null, msg = null; string act = S(a, "do");
     Thread t = new Thread(delegate() {
-      try { ok = op == "snap" ? Snap(a) : op == "do" ? Do(a) : op == "win" ? Win(a) : op == "layout" ? Layout() : op == "clip" ? Clip(a) : null; if (ok == null) { code = "failed"; msg = "unknown op " + op; } }
+      try { ok = op == "snap" ? Snap(a) : op == "do" ? Do(a) : op == "win" ? Win(a) : op == "layout" ? Layout() : op == "clip" ? Clip(a) : op == "rect" ? Area(a) : null; if (ok == null) { code = "failed"; msg = "unknown op " + op; } }
       catch (Fail e) { code = e.Code; msg = e.Message; }
       catch (ElementNotAvailableException) { code = "stale_ref"; msg = "that element no longer exists; look again"; }
       catch (ElementNotEnabledException) { code = "unsupported"; msg = "the element is disabled"; }
@@ -175,6 +175,17 @@ public static class H {
     if (r.IsEmpty || r.Width < 1 || r.Height < 1) throw new Fail("unsupported", "the element is not visible on screen");
     return D("click", new int[] { (int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2) });
   }
+  // Where an element or window is on screen, for screenshots.
+  static object Area(Dictionary<string, object> a) {
+    string rf = S(a, "ref"); RECT w;
+    if (rf.StartsWith("w")) {
+      IntPtr h = Hwnd(rf); if (IsIconic(h)) throw new Fail("unsupported", "the window is minimized");
+      if (DwmGetWindowAttribute(h, 9, out w, 16) != 0) GetWindowRect(h, out w); // without the invisible resize border
+      return D("rect", new int[] { w.L, w.T, w.R - w.L, w.B - w.T });
+    }
+    AutomationElement e = El(rf); At(e); System.Windows.Rect r = e.Current.BoundingRectangle; // At scrolls it into view
+    return D("rect", new int[] { (int)r.X, (int)r.Y, (int)Math.Ceiling(r.Width), (int)Math.Ceiling(r.Height) });
+  }
   static T P<T>(AutomationElement e, AutomationPattern p, string what) where T : BasePattern {
     object o; if (!e.TryGetCurrentPattern(p, out o)) throw new Fail("unsupported", "this element cannot " + what); return (T)o;
   }
@@ -225,6 +236,7 @@ public static class H {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT v, int n);
   static string Title(IntPtr h) { StringBuilder s = new StringBuilder(512); GetWindowText(h, s, 512); return Clean(s.ToString()); }
   static string Class(IntPtr h) { StringBuilder s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
   static bool Seen(IntPtr h) { int c; if (!IsWindowVisible(h)) return false; return DwmGetWindowAttribute(h, 14, out c, 4) != 0 || c == 0; }

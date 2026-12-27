@@ -36,6 +36,8 @@ try {
     Check 'password hidden' ($all -match '\*\*\*' -and $all -notmatch 'hunter2') $all
     $r = Call do @{ do = 'set'; ref = "e$((Node 'Name box' 'edit').id)"; value = 'abc' }
     Check 'set value' ((Node 'Name box' 'edit').v -eq 'abc') ($r | ConvertTo-Json -Compress -Depth 5)
+    $r = (Call rect @{ ref = "e$((Node 'Name box' 'edit').id)" }).ok.rect
+    Check 'element position' ($r.Count -eq 4 -and $r[2] -ge 190 -and $r[2] -le 420) "$r"
     $before = "$((Node 'Option' 'checkbox').s)"
     $r = Call do @{ do = 'toggle'; ref = "e$((Node 'Option' 'checkbox').id)" }
     Check 'toggle' ("$((Node 'Option' 'checkbox').s)" -ne $before) ($r | ConvertTo-Json -Compress -Depth 5)

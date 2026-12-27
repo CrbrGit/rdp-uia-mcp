@@ -2,6 +2,7 @@ mod config;
 mod keys;
 mod mcp;
 mod rdp;
+mod screen;
 mod ui;
 
 use anyhow::{Result, bail};

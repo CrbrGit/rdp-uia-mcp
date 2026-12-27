@@ -6,7 +6,7 @@ An MCP server that lets an AI see and control a Windows machine over RDP by read
 
 ## 1. Rules
 
-1. The AI reads text. No OCR and no images.
+1. The AI reads text. No OCR. Images are off by default (`images = false`) and sent only when the AI asks.
 2. Windows needs only Remote Desktop turned on. Nothing is installed or configured.
 3. After the first look, only changes are reported.
 
@@ -40,6 +40,7 @@ Ids name an element (`e15`) or a window (`w3`). `?` marks an optional argument.
 | `wait_for` | `query`, `gone?`, `timeout?` (10 s) | Match or timeout |
 | `window` | `op`: list, focus, move, min, max, restore, close; `id?`, `rect?` | Windows or result |
 | `shell` | `command`, `timeout?` (30 s), `max_chars?` (4000) | Exit code, output |
+| `screenshot` | `id?` or `rect?` [x,y,width,height]; neither means the whole screen | One PNG at full size and its position on screen. Listed only when `images = true` |
 
 `act` steps, stopping at the first failure:
 
@@ -98,6 +99,7 @@ width = 1280
 height = 800
 
 [server]
+images = false        # true adds the screenshot tool
 access = "full"       # "desktop" removes shell
 audit_log = "~/.local/state/rdp-uia-mcp/audit.jsonl"
 ```
@@ -107,8 +109,9 @@ audit_log = "~/.local/state/rdp-uia-mcp/audit.jsonl"
 - `access = "desktop"` is not a sandbox: an AI with a keyboard can still open a terminal.
 - The shared folder is per session and never exposes the home directory.
 - The audit log records typed, pasted and set text by length only. `shell` commands are logged in full.
+- With images enabled, the server keeps a copy of the screen in memory. It never writes it to disk, and the audit log records only the request.
 - Screen text is untrusted input to the AI, and the MCP instructions say so.
-- Admin windows, UAC prompts, the lock screen and apps that expose no UI tree give no text.
+- Admin windows, UAC prompts, the lock screen and apps that expose no UI tree give no text. `look` then suggests `screenshot`, if enabled.
 - Windows 10/11 allows one interactive session, so connecting takes over from a local user.
 
 ## 9. Feasibility tests
@@ -129,4 +132,4 @@ If neither works, the design returns for review.
 
 ## 10. Not built yet
 
-`file` (copy files both ways), `clipboard` as its own tool, `screenshot` (only if wanted), and a `scroll` step by id.
+`file` (copy files both ways), `clipboard` as its own tool and a `scroll` step by id.

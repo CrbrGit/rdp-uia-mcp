@@ -24,6 +24,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::config::Target;
 use crate::keys;
+use crate::screen::{Rect, Screen};
 
 const CHANNEL: &str = "RdpMcp::v1";
 const HELPER_PS1: &str = include_str!("../helper/helper.ps1");
@@ -66,8 +67,10 @@ struct Link {
 
 struct Shared {
     state: watch::Sender<State>,
-    /// Recent screen updates; only their position and time are used, never their pixels.
+    /// Recent screen updates; only their position and time.
     areas: Mutex<Vec<Area>>,
+    /// Present only when images are enabled.
+    screen: Option<Mutex<Screen>>,
     refused_cert: Mutex<Option<String>>,
     link: Mutex<Link>,
     replies: mpsc::UnboundedSender<Value>,
@@ -175,13 +178,14 @@ pub struct Session {
 }
 
 impl Session {
-    pub async fn connect(t: &Target) -> Result<Self, Fail> {
+    pub async fn connect(t: &Target, images: bool) -> Result<Self, Fail> {
         let bad = |e: anyhow::Error| fail("config", format!("{e:#}"));
         let password = t.password().map_err(bad)?;
         let (replies_tx, replies) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             state: watch::channel(State::Connecting).0,
             areas: Mutex::default(),
+            screen: images.then(Mutex::default),
             refused_cert: Mutex::default(),
             link: Mutex::default(),
             replies: replies_tx,
@@ -240,6 +244,9 @@ impl Session {
                     RdpOutputEvent::LoginComplete => _ = ev.state.send_replace(State::LoggedOn),
                     RdpOutputEvent::DesktopUpdate(u) => {
                         let r = u.region();
+                        if let Some(s) = &ev.screen {
+                            s.lock().unwrap().apply((u.width().get(), u.height().get()), (r.left, r.top, r.right, r.bottom), u.buffer());
+                        }
                         let mut a = ev.areas.lock().unwrap();
                         if a.len() >= 512 {
                             a.drain(..256);
@@ -311,6 +318,12 @@ impl Session {
             }
             sleep(Duration::from_millis(40)).await;
         }
+    }
+
+    /// The area as PNG, with the part of it that was on screen.
+    pub fn png(&self, area: Option<Rect>) -> Result<(Rect, Vec<u8>), Fail> {
+        let s = self.shared.screen.as_ref().ok_or_else(|| fail("disabled", "images are turned off"))?;
+        s.lock().unwrap().png(area).ok_or_else(|| fail("unsupported", "that area is not on screen"))
     }
 
     // ---- Raw input

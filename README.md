@@ -1,6 +1,6 @@
 # rdp-uia-mcp
 
-An MCP server that lets an AI read and control a Windows desktop over RDP **as text**, without screenshots.
+An MCP server that lets an AI read and control a Windows desktop over RDP **as text**. Screenshots are optional and off by default.
 
 ```
 win w4 "Untitled - Notepad" focused
@@ -49,6 +49,7 @@ Ask your AI in plain words, for example: "Open Notepad on the Windows machine, w
 | `window` | List, focus, move, minimise, maximise, restore or close windows |
 | `shell` | Run PowerShell in the session |
 | `session` | Status, connect, reconnect, disconnect |
+| `screenshot` | One image, only when turned on (see below) |
 
 An `act` call, using ids from `look`:
 
@@ -61,6 +62,24 @@ An `act` call, using ids from `look`:
 
 Options: `--config FILE` uses another configuration file, so you can register one server per Windows machine. `--version` prints the version. Set `RDP_MCP_LOG=debug` for logs on stderr.
 
+## Screenshots (optional)
+
+Some things have no readable text: games, drawing areas, custom-drawn apps and protected screens. It is tested with a drawing-only window and the Ctrl+Alt+Del screen; UAC prompts and the lock screen should work the same way but are not tested yet. For those, turn on the `screenshot` tool in `config.toml` and restart the MCP server:
+
+```toml
+[server]
+images = true
+```
+
+- The AI asks for an image only when it needs one. When `look` finds almost no text, it suggests it. Nothing is sent automatically.
+- With no arguments it returns the whole screen; `id` crops to an element or window, and `rect` to `[x, y, width, height]`. An image costs far more tokens than text, so cropping matters.
+- The reply says where the image's top left corner is on screen, so the AI can `click` at a position it sees.
+- It works even when the helper script is blocked, except for cropping by `id`.
+- A window is captured as it appears on screen, including anything covering it. The mouse pointer is not drawn.
+- Images go to your AI provider and can show anything on the screen. The audit log records the request, not the image.
+
+When it is off, the tool is not listed and costs no tokens.
+
 ## Safety
 
 - The AI gets the rights of the Windows account. Use a dedicated account, and a machine you can afford to break.
@@ -69,8 +88,8 @@ Options: `--config FILE` uses another configuration file, so you can register on
 
 ## Limits
 
-- Admin windows opened from a non-admin session, UAC prompts and the lock screen cannot be read.
-- Apps that draw their own interface may expose little or no text.
+- Admin windows opened from a non-admin session, UAC prompts and the lock screen cannot be read as text.
+- Apps that draw their own interface may expose little or no text; see [Screenshots](#screenshots-optional).
 - Windows 10/11 allows one interactive session, so connecting takes over from a local user.
 - `type` sends real keys, which some apps autocorrect or drop (Windows 11 Notepad does both). `set` and `paste` are exact.
 - `paste` restores clipboard text afterwards, but not a copied image or file.
@@ -101,7 +120,7 @@ GitHub Actions builds and tests every push to `main` and every pull request. Pus
 
 ### Tests against a real Windows machine
 
-`tests/scenario.py` uses your configuration file and drives that machine: use a disposable one, with Notepad closed. `tests/helper.ps1` checks the Windows script alone and runs on Windows without RDP.
+`tests/scenario.py` uses your configuration file and drives that machine: use a disposable one, with Notepad closed. `tests/screenshot.py` does the same for screenshots, with a temporary copy of your configuration. `tests/helper.ps1` checks the Windows script alone and runs on Windows without RDP.
 
 ## License
 

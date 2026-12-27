@@ -123,6 +123,12 @@ impl Seen {
         }
     }
 
+    /// True when a window shows next to nothing apart from its title bar.
+    pub fn sparse(trees: &[Tree]) -> bool {
+        const FRAME: [&str; 5] = ["minimize", "maximize", "restore", "close", "system"];
+        trees.iter().flat_map(|t| &t.n).filter(|n| (!n.n.is_empty() || !n.v.is_empty()) && !matches!(n.r.as_str(), "titlebar" | "menubar") && !FRAME.contains(&n.n.to_lowercase().as_str())).count() < 3
+    }
+
     fn full(t: &Tree, max: usize) -> String {
         let mut s = head(t) + "\n";
         for n in t.n.iter().take(max) {
@@ -183,6 +189,14 @@ mod tests {
     }
     fn base() -> Vec<Node> {
         vec![node(12, "menuitem", "File", "", ""), node(15, "edit", "Text editor", "hello", "focused"), node(19, "checkbox", "Wrap", "", "on"), node(20, "button", "Bold", "", "off")]
+    }
+
+    #[test]
+    fn sparse_ignores_the_title_bar() {
+        let node = |r: &str, n: &str| Node { id: 1, r: r.into(), n: n.into(), v: String::new(), s: String::new() };
+        let tree = |n| [Tree { rf: "w1".into(), title: "Game".into(), focused: true, n }];
+        assert!(Seen::sparse(&tree(vec![node("button", "Minimize"), node("button", "Close"), node("pane", "")])));
+        assert!(!Seen::sparse(&tree(vec![node("button", "OK"), node("button", "Cancel"), node("text", "Sure?")])));
     }
 
     #[test]
