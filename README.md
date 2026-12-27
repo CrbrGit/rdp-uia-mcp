@@ -36,9 +36,30 @@ claude mcp add windows -- docker run -i --rm -u "$(id -u):$(id -g)" \
 
 Windows usually has a self-signed certificate. The first connection is refused and prints its SHA-256: check it, then set `cert_sha256`.
 
-## Tools
+## Usage
 
-`session`, `look`, `find`, `act`, `wait_for`, `window`, `shell`
+Ask your AI in plain words, for example: "Open Notepad on the Windows machine, write a short note and save it." It connects by itself on first use.
+
+| Tool | Purpose |
+|---|---|
+| `look` | Read the active window, the desktop or one element. After the first look, only changes |
+| `find` | Search elements by name, value or role |
+| `act` | Run steps in order: press, set, toggle, select, paste, type, keys, mouse. Returns what changed |
+| `wait_for` | Wait until something appears or is gone |
+| `window` | List, focus, move, minimise, maximise, restore or close windows |
+| `shell` | Run PowerShell in the session |
+| `session` | Status, connect, reconnect, disconnect |
+
+An `act` call, using ids from `look`:
+
+```json
+{"steps": [
+  {"do": "set", "id": "e17", "value": "hello"},
+  {"do": "key", "keys": "ctrl+s"}
+]}
+```
+
+Options: `--config FILE` uses another configuration file, so you can register one server per Windows machine. `--version` prints the version. Set `RDP_MCP_LOG=debug` for logs on stderr.
 
 ## Safety
 
@@ -54,9 +75,32 @@ Windows usually has a self-signed certificate. The first connection is refused a
 - `type` sends real keys, which some apps autocorrect or drop (Windows 11 Notepad does both). `set` and `paste` are exact.
 - `paste` restores clipboard text afterwards, but not a copied image or file.
 
-## Development
+## Building
 
-`docker/cargo.sh build` and `docker/cargo.sh test` need only Docker. `tests/scenario.py` runs against a real, disposable Windows machine.
+With Docker only, on Linux:
+
+```sh
+docker build -t rdp-mcp-build -f docker/build.Dockerfile docker   # once
+docker/cargo.sh build --release --locked
+docker/cargo.sh test --locked
+```
+
+The program is `target/release/rdp-uia-mcp`. With your own Rust toolchain, install a C compiler and `cmake`, then run `cargo build --release --locked`.
+
+To build the Docker image locally (use `arm64` instead of `amd64` on ARM):
+
+```sh
+mkdir -p dist/amd64 && cp target/release/rdp-uia-mcp dist/amd64/
+docker build --build-arg TARGETARCH=amd64 -t rdp-uia-mcp .
+```
+
+Libraries are downloaded during the build at the versions in `Cargo.lock`; none are stored in this repository.
+
+GitHub Actions builds and tests every push to `main` and every pull request. Pushing a tag such as `v0.1.0` also publishes the programs and the Docker image.
+
+### Tests against a real Windows machine
+
+`tests/scenario.py` uses your configuration file and drives that machine: use a disposable one, with Notepad closed. `tests/helper.ps1` checks the Windows script alone and runs on Windows without RDP.
 
 ## License
 
