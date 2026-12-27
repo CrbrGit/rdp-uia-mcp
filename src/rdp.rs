@@ -29,6 +29,8 @@ use crate::screen::{Rect, Screen};
 const CHANNEL: &str = "RdpMcp::v1";
 const HELPER_PS1: &str = include_str!("../helper/helper.ps1");
 const HELPER_CS: &str = include_str!("../helper/helper.cs");
+/// Part of the message from `H.Open` in helper.cs.
+const NO_CHANNEL: &str = "cannot open RDP channel";
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 
 /// An error with a stable code the AI can act on.
@@ -175,6 +177,8 @@ pub struct Session {
     helper_up: bool,
     pub helper_error: Option<Fail>,
     pub size: (u16, u16),
+    target: Target,
+    images: bool,
 }
 
 impl Session {
@@ -270,7 +274,7 @@ impl Session {
             ev.state.send_replace(State::Closed("connection closed".into()));
         });
 
-        let mut s = Self { tx, shared, replies, share, next_id: 1, helper_up: false, helper_error: None, size: (t.width, t.height) };
+        let mut s = Self { tx, shared, replies, share, next_id: 1, helper_up: false, helper_error: None, size: (t.width, t.height), target: t.clone(), images };
         s.wait_logon().await?;
         Ok(s)
     }
@@ -471,6 +475,20 @@ impl Session {
         if let Some(e) = &self.helper_error {
             return Err(e.clone());
         }
+        match self.start_helper().await {
+            // Seen on the first sign-in after Windows restarted: the whole connection has no usable
+            // channel, so starting the script again on it fails too, while a new connection works.
+            Err(e) if e.msg.contains(NO_CHANNEL) => {
+                self.tx.request_close();
+                sleep(Duration::from_secs(1)).await;
+                *self = Self::connect(&self.target.clone(), self.images).await?;
+                self.start_helper().await
+            }
+            r => r,
+        }
+    }
+
+    async fn start_helper(&mut self) -> Result<(), Fail> {
         self.helper_up = false;
         let mut why = "the Run dialog did not open".to_owned();
         for _ in 0..2 {
@@ -489,14 +507,30 @@ impl Session {
             sleep(Duration::from_millis(200)).await;
             self.key("enter").await?;
             let end = Instant::now() + Duration::from_secs(20);
-            while let Ok(Some(v)) = timeout(end.saturating_duration_since(Instant::now()), self.replies.recv()).await {
-                if v["hello"]["nonce"] == nonce.as_str() && v["hello"]["proto"] == 1 {
-                    self.helper_up = true;
-                    self.settle(Duration::from_millis(250), Duration::from_secs(2)).await;
-                    return Ok(());
+            why = "no answer within 20 s; antivirus, policy or a locked screen may be blocking it".into();
+            while Instant::now() < end {
+                match timeout(Duration::from_millis(250), self.replies.recv()).await {
+                    Ok(Some(v)) if v["hello"]["nonce"] == nonce.as_str() && v["hello"]["proto"] == 1 => {
+                        self.helper_up = true;
+                        self.settle(Duration::from_millis(250), Duration::from_secs(2)).await;
+                        return Ok(());
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) => break,
+                    // The script reports a failed start in a file, as it has no channel yet.
+                    Err(_) => {
+                        if let Ok(e) = std::fs::read_to_string(self.share.0.join("error.txt"))
+                            && !e.is_empty()
+                        {
+                            why = e;
+                            break;
+                        }
+                    }
                 }
             }
-            why = std::fs::read_to_string(self.share.0.join("error.txt")).unwrap_or_else(|_| "no answer within 20 s; antivirus, policy or a locked screen may be blocking it".into());
+            if why.contains(NO_CHANNEL) {
+                break;
+            }
         }
         let e = fail("script_blocked", format!("the text-reading script could not start: {why}. key, type and click by position still work; session reconnect retries"));
         self.helper_error = Some(e.clone());

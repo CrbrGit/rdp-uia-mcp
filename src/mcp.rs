@@ -235,6 +235,9 @@ impl Live {
                 let v = s.call("do", json!({"do": act, "ref": id, "value": value}), CALL).await?;
                 if let Some(at) = point(v.get("click")) {
                     s.click(at, false, 1).await?;
+                    if act == "select" && s.call("do", json!({"do": "selected", "ref": id}), CALL).await?["selected"] == false {
+                        return Err(fail("unsupported", "it did not become selected; try focus, then key space or enter"));
+                    }
                     return Ok("via click".into());
                 }
                 if v["type"] == true {

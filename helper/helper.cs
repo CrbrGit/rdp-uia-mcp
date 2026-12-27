@@ -209,6 +209,13 @@ public static class H {
   static T P<T>(AutomationElement e, AutomationPattern p, string what) where T : BasePattern {
     object o; if (!e.TryGetCurrentPattern(p, out o)) throw new Fail("unsupported", "this element cannot " + what); return (T)o;
   }
+  static bool Selected(AutomationElement e) {
+    try {
+      for (int i = 0; i < 8; i++) { if (((SelectionItemPattern)e.GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected) return true; Thread.Sleep(50); }
+      return false;
+    } catch (ElementNotAvailableException) { return true; } // choosing it closed its list
+    catch (InvalidOperationException) { return true; }
+  }
   static object Do(Dictionary<string, object> a) {
     AutomationElement e = El(S(a, "ref")); string act = S(a, "do"); object p;
     switch (act) {
@@ -223,7 +230,11 @@ public static class H {
         if (e.TryGetCurrentPattern(TextPattern.Pattern, out p)) { e.SetFocus(); return D("type", true); }
         throw new Fail("unsupported", "this element's value cannot be set");
       case "toggle": P<TogglePattern>(e, TogglePattern.Pattern, "be toggled").Toggle(); break;
-      case "select": P<SelectionItemPattern>(e, SelectionItemPattern.Pattern, "be selected").Select(); break;
+      case "select":
+        P<SelectionItemPattern>(e, SelectionItemPattern.Pattern, "be selected").Select();
+        if (Selected(e)) break;
+        return At(e); // some web controls accept the request but only take focus
+      case "selected": return D("selected", Selected(e));
       case "expand": P<ExpandCollapsePattern>(e, ExpandCollapsePattern.Pattern, "expand").Expand(); break;
       case "collapse": P<ExpandCollapsePattern>(e, ExpandCollapsePattern.Pattern, "collapse").Collapse(); break;
       case "focus": e.SetFocus(); break;

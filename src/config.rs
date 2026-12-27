@@ -12,7 +12,7 @@ pub struct Config {
     pub server: Server,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub host: String,
