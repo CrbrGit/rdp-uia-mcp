@@ -91,6 +91,7 @@ To build the Docker image locally (use `arm64` instead of `amd64` on ARM):
 
 ```sh
 mkdir -p dist/amd64 && cp target/release/rdp-uia-mcp dist/amd64/
+CARGO=docker/cargo.sh docker/licenses.py dist/amd64/THIRD-PARTY-LICENSES.txt   # needs Python 3
 docker build --build-arg TARGETARCH=amd64 -t rdp-uia-mcp .
 ```
 
@@ -104,4 +105,6 @@ GitHub Actions builds and tests every push to `main` and every pull request. Pus
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
+
+The program includes third-party libraries under permissive licences (MIT, Apache-2.0, BSD, ISC and similar). Their notices are generated at each build into `THIRD-PARTY-LICENSES.txt`, shipped with every download and in the Docker image under `/usr/share/doc/rdp-uia-mcp/`. The build fails if a library has a licence outside the list in `docker/licenses.py`.
