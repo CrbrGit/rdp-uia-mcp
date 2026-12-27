@@ -2,7 +2,7 @@
 """Checks the optional screenshot tool against a disposable Windows host, using a copy of your configuration.
 
 usage: screenshot.py [SERVER] [OUTPUT_FOLDER]     saves the images when a folder is given
-Opens and closes a small painted window and the Ctrl+Alt+Del screen.
+Opens and closes a small painted window, a browser with a temporary profile and the Ctrl+Alt+Del screen.
 """
 import base64, os, re, struct, sys, tempfile, time, zlib
 from live import Client
@@ -76,6 +76,23 @@ with tempfile.TemporaryDirectory() as d:
     c.call("window", op="close", id=w); time.sleep(1)
     t, _ = c.call("shell", command="$box.HasExited"); show("painted window closed", t == "True", t)
     t, _ = c.call("look", scope="desktop"); show("no hint on ordinary screens", "screenshot" not in t, t)
+
+    PAGE = "<title>rdpmcp page</title><body><canvas id=c width=600 height=300></canvas><iframe srcdoc=''></iframe><script>c.getContext('2d').fillText('drawn',40,60)</script>"
+    for name, html, hint in [("drawn web page", PAGE, True), ("ordinary web page", PAGE + "<p>Hello there</p>", False)]:
+        b = base64.b64encode(html.encode()).decode()
+        c.call("shell", command=f"""$d = "$env:TEMP\\rdpmcp-page"; [void](mkdir $d -Force); [IO.File]::WriteAllBytes("$d\\p.html", [Convert]::FromBase64String('{b}'))
+$x = 'chrome', 'msedge' | % {{ (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$_.exe" -ErrorAction SilentlyContinue).'(default)' }} | ? {{ $_ }} | select -First 1
+Start-Process $x "--user-data-dir=$d\\u --no-first-run --no-default-browser-check --window-size=900,600 file:///$($d -replace '\\\\', '/')/p.html" """)
+        m = None
+        for _ in range(60):
+            m = re.search(r'(w\d+) "rdpmcp page', c.call("window", op="list")[0])
+            if m: break
+            time.sleep(0.25)
+        t = c.call("look", scope=m[1], full=True)[0] if m else "no window"
+        show(f"{name}: page seen on the first look", "document \"rdpmcp page" in t and (hint or "Hello there" in t), t[-500:])
+        show(f"{name}: {'hint' if hint else 'no hint'}", m and ("web page; screenshot" in t) == hint, t[-500:])
+        if m: c.call("window", op="close", id=m[1]); time.sleep(2)
+        t, _ = c.call("shell", command="Remove-Item -Recurse -Force $env:TEMP\\rdpmcp-page; Test-Path $env:TEMP\\rdpmcp-page"); show("  browser files removed", t == "False", t)
 
     # The Ctrl+Alt+Del screen is on the protected desktop, where the helper cannot see anything.
     before = shot(c, "before")[1]

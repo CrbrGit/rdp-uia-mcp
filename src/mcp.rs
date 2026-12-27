@@ -180,8 +180,11 @@ impl Live {
             return Ok(format!("no active window; try scope=desktop{}", if cfg.server.images { ", or screenshot" } else { "" }));
         }
         out.push_str(&self.seen.render(&snap.wins, flag(a, "full", false), max));
-        if cfg.server.images && !str_of(a, "scope").starts_with('e') && Seen::sparse(&snap.wins) {
-            out.push_str("(little readable text; screenshot may show more)\n");
+        if cfg.server.images
+            && !str_of(a, "scope").starts_with('e')
+            && let Some(why) = Seen::gap(&snap.wins)
+        {
+            out.push_str(&format!("({why}; screenshot may show more)\n"));
         }
         Ok(out)
     }

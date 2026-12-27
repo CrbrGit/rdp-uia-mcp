@@ -37,6 +37,7 @@ GitHub runs the unit tests, `tests/helper.ps1` on Windows, and the Docker image 
 - Clipboard access needs an STA thread, both in the helper and in the `shell` runspace.
 - `ironrdp-*` crates are pinned to exact versions that work together. Update them as a group.
 - The helper is started by typing into Win+R, so changes to typing can stop it from starting.
+- Chrome, Edge and apps built on them expose page content only a moment after they are first asked, so the helper waits once per window.
 - Ctrl+Alt+Del is sent as `ctrl+alt+delete`; `ctrl+alt+end` is a shortcut of Microsoft's client only.
 
 ## Releases

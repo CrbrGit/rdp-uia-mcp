@@ -18,6 +18,9 @@ pub struct Tree {
     pub rf: String,
     pub title: String,
     pub focused: bool,
+    /// A web page is shown but nothing in it is readable.
+    #[serde(default)]
+    pub blank: bool,
     pub n: Vec<Node>,
 }
 
@@ -123,10 +126,14 @@ impl Seen {
         }
     }
 
-    /// True when a window shows next to nothing apart from its title bar.
-    pub fn sparse(trees: &[Tree]) -> bool {
+    /// Why text alone may not show what these windows contain, if that is the case.
+    pub fn gap(trees: &[Tree]) -> Option<&'static str> {
         const FRAME: [&str; 5] = ["minimize", "maximize", "restore", "close", "system"];
-        trees.iter().flat_map(|t| &t.n).filter(|n| (!n.n.is_empty() || !n.v.is_empty()) && !matches!(n.r.as_str(), "titlebar" | "menubar") && !FRAME.contains(&n.n.to_lowercase().as_str())).count() < 3
+        if trees.iter().any(|t| t.blank) {
+            return Some("no readable text in the web page");
+        }
+        let shown = trees.iter().flat_map(|t| &t.n).filter(|n| (!n.n.is_empty() || !n.v.is_empty()) && !matches!(n.r.as_str(), "titlebar" | "menubar") && !FRAME.contains(&n.n.to_lowercase().as_str()));
+        (shown.count() < 3).then_some("little readable text")
     }
 
     fn full(t: &Tree, max: usize) -> String {
@@ -185,18 +192,20 @@ mod tests {
         Node { id, r: r.into(), n: n.into(), v: v.into(), s: s.into() }
     }
     fn tree(n: Vec<Node>) -> Tree {
-        Tree { rf: "w3".into(), title: "Untitled - Notepad".into(), focused: true, n }
+        Tree { rf: "w3".into(), title: "Untitled - Notepad".into(), focused: true, blank: false, n }
     }
     fn base() -> Vec<Node> {
         vec![node(12, "menuitem", "File", "", ""), node(15, "edit", "Text editor", "hello", "focused"), node(19, "checkbox", "Wrap", "", "on"), node(20, "button", "Bold", "", "off")]
     }
 
     #[test]
-    fn sparse_ignores_the_title_bar() {
+    fn gap_ignores_the_title_bar_and_sees_blank_pages() {
         let node = |r: &str, n: &str| Node { id: 1, r: r.into(), n: n.into(), v: String::new(), s: String::new() };
-        let tree = |n| [Tree { rf: "w1".into(), title: "Game".into(), focused: true, n }];
-        assert!(Seen::sparse(&tree(vec![node("button", "Minimize"), node("button", "Close"), node("pane", "")])));
-        assert!(!Seen::sparse(&tree(vec![node("button", "OK"), node("button", "Cancel"), node("text", "Sure?")])));
+        let tree = |blank, n| [Tree { rf: "w1".into(), title: "Game".into(), focused: true, blank, n }];
+        let dialog = || vec![node("button", "OK"), node("button", "Cancel"), node("text", "Sure?")];
+        assert!(Seen::gap(&tree(false, vec![node("button", "Minimize"), node("button", "Close"), node("pane", "")])).is_some());
+        assert!(Seen::gap(&tree(false, dialog())).is_none());
+        assert!(Seen::gap(&tree(true, dialog())).is_some_and(|w| w.contains("web page")));
     }
 
     #[test]

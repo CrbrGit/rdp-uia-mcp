@@ -120,9 +120,11 @@ public static class H {
     if (string.IsNullOrEmpty(v) && (role == "edit" || role == "document")) { try { object p; if (e.TryGetCurrentPattern(TextPattern.Pattern, out p)) v = ((TextPattern)p).DocumentRange.GetText(4000); } catch { } }
     return Clean(v);
   }
+  // Set when a visible web page has nothing readable in it. Frames inside a page do not count on their own.
+  [ThreadStatic] static bool blankPage;
   static void Walk(AutomationElement e, string parentName, bool text, List<object> list) {
     string role = Role(e); if (Skip.Contains(role)) return;
-    AutomationElement.AutomationElementInformation c = e.Cached; string name = Clean(c.Name); bool shown = false;
+    AutomationElement.AutomationElementInformation c = e.Cached; string name = Clean(c.Name); bool shown = false, page = false;
     AutomationElementCollection kids = e.CachedChildren; HashSet<int> merged = null;
     if (!c.IsOffscreen) {
       string val = role == "text" ? "" : Val(e, role); if (val == name) val = "";
@@ -145,14 +147,26 @@ public static class H {
         if (g is ExpandCollapseState && (ExpandCollapseState)g == ExpandCollapseState.Expanded) st.Add("expanded");
         if (g is ExpandCollapseState && (ExpandCollapseState)g == ExpandCollapseState.Collapsed && (role == "treeitem" || role == "combobox")) st.Add("collapsed");
         if (name == "" && c.AutomationId != "") name = "#" + c.AutomationId;
+        page = role == "document" && val.Contains("://");
         list.Add(D("id", RefOf(e, role, name), "r", role, "n", name, "v", val, "s", string.Join(" ", st)));
       }
     }
+    int start = list.Count; bool before = blankPage;
     for (int i = 0; i < kids.Count; i++) if (merged == null || !merged.Contains(i)) Walk(kids[i], shown ? name : parentName, text, list);
+    if (page) {
+      bool any = false; for (int i = start; i < list.Count; i++) if ((string)((Dictionary<string, object>)list[i])["r"] != "document") any = true;
+      blankPage = before || !any;
+    }
   }
   static Dictionary<string, object> Tree(AutomationElement root, IntPtr h, string rf, bool text) {
-    AutomationElement e = root.GetUpdatedCache(Cache()); List<object> n = new List<object>(); Walk(e, Clean(e.Cached.Name), text, n);
-    return D("ref", rf, "title", h == IntPtr.Zero ? Clean(e.Cached.Name) : Title(h), "focused", h != IntPtr.Zero && h == GetForegroundWindow(), "n", n);
+    AutomationElement e = root.GetUpdatedCache(Cache()); List<object> n = new List<object>(); blankPage = false; Walk(e, Clean(e.Cached.Name), text, n);
+    return D("ref", rf, "title", h == IntPtr.Zero ? Clean(e.Cached.Name) : Title(h), "focused", h != IntPtr.Zero && h == GetForegroundWindow(), "blank", blankPage, "n", n);
+  }
+  static readonly HashSet<IntPtr> looked = new HashSet<IntPtr>();
+  static bool FirstLook(IntPtr h) { lock (looked) return looked.Add(h); }
+  static bool HasPage(Dictionary<string, object> tree) {
+    foreach (object n in (List<object>)tree["n"]) if ((string)((Dictionary<string, object>)n)["r"] == "document") return true;
+    return false;
   }
   static object Snap(Dictionary<string, object> a) {
     string scope = S(a, "scope"); bool text = S(a, "text") == "True"; List<object> wins = new List<object>();
@@ -164,7 +178,13 @@ public static class H {
     IntPtr h = scope.StartsWith("w") ? Hwnd(scope) : GetForegroundWindow();
     if (h == IntPtr.Zero) return D("wins", wins);
     foreach (IntPtr p in Popups(h)) { try { wins.Add(Tree(AutomationElement.FromHandle(p), p, WRef(p), text)); } catch (ElementNotAvailableException) { } }
-    wins.Add(Tree(AutomationElement.FromHandle(h), h, WRef(h), text));
+    Dictionary<string, object> main = Tree(AutomationElement.FromHandle(h), h, WRef(h), text);
+    // Chrome, Edge and apps built on them expose their page only a moment after the first request, so wait once per window.
+    if (Class(h).StartsWith("Chrome_WidgetWin") && FirstLook(h) && !HasPage(main)) {
+      for (int i = 0; i < 10 && !HasPage(main); i++) { Thread.Sleep(150); main = Tree(AutomationElement.FromHandle(h), h, WRef(h), text); }
+      if (HasPage(main)) { Thread.Sleep(200); main = Tree(AutomationElement.FromHandle(h), h, WRef(h), text); }
+    }
+    wins.Add(main);
     return D("wins", wins);
   }
 

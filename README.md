@@ -71,7 +71,7 @@ Some things have no readable text: games, drawing areas, custom-drawn apps and p
 images = true
 ```
 
-- The AI asks for an image only when it needs one. When `look` finds almost no text, it suggests it. Nothing is sent automatically.
+- The AI asks for an image only when it needs one. When `look` finds almost no text in a window, or none in a web page, it suggests it. Nothing is sent automatically.
 - With no arguments it returns the whole screen; `id` crops to an element or window, and `rect` to `[x, y, width, height]`. An image costs far more tokens than text, so cropping matters.
 - The reply says where the image's top left corner is on screen, so the AI can `click` at a position it sees.
 - It works even when the helper script is blocked, except for cropping by `id`.
