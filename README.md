@@ -97,7 +97,7 @@ docker build --build-arg TARGETARCH=amd64 -t rdp-uia-mcp .
 
 Libraries are downloaded during the build at the versions in `Cargo.lock`; none are stored in this repository.
 
-GitHub Actions builds and tests every push to `main` and every pull request. Pushing a tag such as `v0.1.0` also publishes the programs and the Docker image.
+GitHub Actions builds and tests every push to `main` and every pull request. Pushing a tag such as `v0.1.0` also publishes the programs and the Docker image. Dependabot updates are merged by themselves once all checks pass, except updates to the workflow's own actions, which need a manual merge. These checks do not include a real RDP connection, so run `tests/scenario.py` before tagging a release.
 
 ### Tests against a real Windows machine
 
