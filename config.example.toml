@@ -1,0 +1,13 @@
+[target]
+host = "192.0.2.10"
+port = 3389
+user = "labuser"
+domain = ""
+password_file = "~/.config/rdp-uia-mcp/password"   # chmod 600; or set RDP_MCP_PASSWORD
+cert_sha256 = ""      # the first connection prints the value to put here
+width = 1280
+height = 800
+
+[server]
+access = "full"       # "desktop" removes the shell tool
+audit_log = ""        # e.g. "~/.local/state/rdp-uia-mcp/audit.jsonl"

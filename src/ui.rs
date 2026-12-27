@@ -1,0 +1,229 @@
+//! Turns helper snapshots into short text, and later snapshots into changes only.
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+#[derive(Deserialize, Clone)]
+pub struct Node {
+    pub id: u32,
+    pub r: String,
+    pub n: String,
+    pub v: String,
+    pub s: String,
+}
+
+#[derive(Deserialize, Clone)]
+pub struct Tree {
+    #[serde(rename = "ref")]
+    pub rf: String,
+    pub title: String,
+    pub focused: bool,
+    pub n: Vec<Node>,
+}
+
+#[derive(Deserialize)]
+pub struct Window {
+    #[serde(rename = "ref")]
+    pub rf: String,
+    pub title: String,
+    pub s: String,
+    pub rect: [i32; 4],
+}
+
+#[derive(Deserialize)]
+pub struct Snapshot {
+    pub wins: Vec<Tree>,
+    #[serde(default)]
+    pub list: Vec<Window>,
+}
+
+const MAX_VALUE: usize = 200;
+
+fn quote(s: &str) -> String {
+    // Some controls separate lines with a lone carriage return.
+    let s = s.replace("\r\n", "\n").replace('\r', "\n");
+    let total = s.chars().count();
+    let mut out = String::from("\"");
+    for c in s.chars().take(MAX_VALUE) {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '"' => out.push_str("\\\""),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    if total > MAX_VALUE {
+        out.push_str(&format!("...({total} chars)"));
+    }
+    out
+}
+
+impl Node {
+    fn body(&self) -> String {
+        let mut s = String::new();
+        if !self.v.is_empty() {
+            s.push_str(&format!(" ={}", quote(&self.v)));
+        }
+        if !self.s.is_empty() {
+            s.push_str(&format!(" {}", self.s));
+        }
+        s
+    }
+    pub fn line(&self) -> String {
+        format!("e{} {} {}{}", self.id, self.r, quote(&self.n), self.body())
+    }
+}
+
+fn head(t: &Tree) -> String {
+    let kind = if t.rf.starts_with('w') { "win " } else { "" };
+    format!("{kind}{} {}{}", t.rf, quote(&t.title), if t.focused { " focused" } else { "" })
+}
+
+pub fn windows(list: &[Window]) -> String {
+    list.iter()
+        .map(|w| {
+            let [x, y, cx, cy] = w.rect;
+            let state = if w.s.is_empty() { String::new() } else { format!(" {}", w.s) };
+            format!("{} {}{state} ({x},{y} {cx}x{cy})\n", w.rf, quote(&w.title))
+        })
+        .collect()
+}
+
+/// What the AI has already been shown, per window or element.
+#[derive(Default)]
+pub struct Seen(HashMap<String, (String, Vec<Node>)>);
+
+impl Seen {
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn render(&mut self, trees: &[Tree], full: bool, max: usize) -> String {
+        let out: String = trees.iter().map(|t| self.tree(t, full, max)).collect();
+        // Popups are listed first; forgetting windows not shown keeps later output honest.
+        self.0.retain(|k, _| trees.iter().any(|t| t.rf == *k));
+        out
+    }
+
+    fn tree(&mut self, t: &Tree, full: bool, max: usize) -> String {
+        let all = Self::full(t, max);
+        let old = self.0.insert(t.rf.clone(), (head(t), t.n.clone()));
+        match old {
+            Some((h, nodes)) if !full => {
+                let changes = diff(&nodes, &t.n);
+                let title = if h == head(t) { format!("{} ", t.rf) } else { format!("{} ", head(t)) };
+                if changes.is_empty() {
+                    return format!("{title}no changes\n");
+                }
+                let text = format!("{title}changes\n{changes}");
+                if text.len() < all.len() { text } else { all }
+            }
+            _ => all,
+        }
+    }
+
+    fn full(t: &Tree, max: usize) -> String {
+        let mut s = head(t) + "\n";
+        for n in t.n.iter().take(max) {
+            s.push_str(&n.line());
+            s.push('\n');
+        }
+        if t.n.len() > max {
+            s.push_str(&format!("... {} more; use find, or look with a larger max\n", t.n.len() - max));
+        }
+        if t.n.is_empty() {
+            s.push_str("(no readable elements)\n");
+        }
+        s
+    }
+}
+
+fn diff(old: &[Node], new: &[Node]) -> String {
+    let before: HashMap<u32, &Node> = old.iter().map(|n| (n.id, n)).collect();
+    let after: HashMap<u32, &Node> = new.iter().map(|n| (n.id, n)).collect();
+    let mut s = String::new();
+    for n in new {
+        match before.get(&n.id) {
+            None => s.push_str(&format!("+ {}\n", n.line())),
+            Some(o) if o.line() != n.line() => {
+                let name = if o.n == n.n && o.r == n.r { String::new() } else { format!(" {} {}", n.r, quote(&n.n)) };
+                let body = n.body();
+                let body = if name.is_empty() && body.is_empty() { " (no value or state)".to_owned() } else { body };
+                s.push_str(&format!("~ e{}{name}{body}\n", n.id));
+            }
+            _ => {}
+        }
+    }
+    let gone: Vec<String> = old.iter().filter(|n| !after.contains_key(&n.id)).map(|n| format!("e{}", n.id)).collect();
+    if !gone.is_empty() {
+        s.push_str(&format!("- {}\n", gone.join(" ")));
+    }
+    s
+}
+
+pub fn find<'a>(trees: &'a [Tree], query: &str, role: &str) -> Vec<&'a Node> {
+    let q = query.to_lowercase();
+    trees
+        .iter()
+        .flat_map(|t| &t.n)
+        .filter(|n| (role.is_empty() || n.r == role) && (n.n.to_lowercase().contains(&q) || n.v.to_lowercase().contains(&q)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: u32, r: &str, n: &str, v: &str, s: &str) -> Node {
+        Node { id, r: r.into(), n: n.into(), v: v.into(), s: s.into() }
+    }
+    fn tree(n: Vec<Node>) -> Tree {
+        Tree { rf: "w3".into(), title: "Untitled - Notepad".into(), focused: true, n }
+    }
+    fn base() -> Vec<Node> {
+        vec![node(12, "menuitem", "File", "", ""), node(15, "edit", "Text editor", "hello", "focused"), node(19, "checkbox", "Wrap", "", "on"), node(20, "button", "Bold", "", "off")]
+    }
+
+    #[test]
+    fn full_then_changes() {
+        let mut seen = Seen::default();
+        let first = seen.render(&[tree(base())], false, 150);
+        assert_eq!(first, "win w3 \"Untitled - Notepad\" focused\ne12 menuitem \"File\"\ne15 edit \"Text editor\" =\"hello\" focused\ne19 checkbox \"Wrap\" on\ne20 button \"Bold\" off\n");
+        assert_eq!(seen.render(&[tree(base())], false, 150), "w3 no changes\n");
+        let mut n = base();
+        n[1].v = "hello world".into();
+        n.remove(2);
+        n.push(node(41, "button", "Save", "", ""));
+        assert_eq!(seen.render(&[tree(n)], false, 150), "w3 changes\n~ e15 =\"hello world\" focused\n+ e41 button \"Save\"\n- e19\n");
+    }
+
+    #[test]
+    fn full_when_asked_or_window_changes() {
+        let mut seen = Seen::default();
+        seen.render(&[tree(base())], false, 150);
+        assert!(seen.render(&[tree(base())], true, 150).contains("e12 menuitem"));
+        let mut other = tree(base());
+        other.rf = "w4".into();
+        assert!(seen.render(&[other], false, 150).starts_with("win w4"));
+        // w3 was not shown last time, so it is described again in full.
+        assert!(seen.render(&[tree(base())], false, 150).contains("e12 menuitem"));
+    }
+
+    #[test]
+    fn truncates_and_escapes() {
+        let mut seen = Seen::default();
+        assert!(seen.render(&[tree(base())], true, 2).ends_with("... 2 more; use find, or look with a larger max\n"));
+        assert_eq!(quote("a\r\n\"b\""), "\"a\\n\\\"b\\\"\"");
+        assert_eq!(quote("a\rb"), "\"a\\nb\"");
+        assert!(quote(&"x".repeat(300)).ends_with("...(300 chars)"));
+    }
+
+    #[test]
+    fn finds_by_name_value_and_role() {
+        let t = [tree(base())];
+        assert_eq!(find(&t, "HELLO", "").len(), 1);
+        assert_eq!(find(&t, "", "button").len(), 1);
+        assert!(find(&t, "file", "button").is_empty());
+    }
+}

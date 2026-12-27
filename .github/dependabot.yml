@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      # These crates depend on each other's exact versions, so they must move together.
+      ironrdp: { patterns: ["ironrdp*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directories: [/, /docker]
+    schedule: { interval: weekly }

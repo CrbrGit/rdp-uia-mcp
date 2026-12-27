@@ -1,0 +1,9 @@
+# Libraries and build output are downloaded or generated, never committed.
+/target
+/.cargo-home
+/dist
+__pycache__/
+# Local settings and secrets
+config.toml
+password
+*.log

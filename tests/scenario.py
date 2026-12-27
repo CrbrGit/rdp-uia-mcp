@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""End-to-end checks against a disposable Windows host. Creates and deletes %TEMP%\\rdpmcp-test.txt."""
+import re, sys, time
+from live import Client
+
+c = Client([sys.argv[1] if len(sys.argv) > 1 else "target/debug/rdp-uia-mcp"])
+bad = 0
+def show(name, ok, detail=""):
+    global bad; bad += not ok
+    print(f"{'PASS' if ok else 'FAIL'} {name}" + (f"\n     {detail[:900]!r}" if not ok or "-v" in sys.argv else ""), flush=True)
+def do(*steps, **k): return c.call("act", steps=list(steps), **k)
+def ref(q, role="", scope=""):
+    t, _ = c.call("find", query=q, role=role, scope=scope); m = re.match(r"(e\d+) ", t); return m and m[1]
+PATH = r"$env:TEMP\rdpmcp-test.txt"
+start = time.time()
+
+t, e = c.call("session", op="connect"); show("connect", not e, t)
+if e: sys.exit(1)
+c.call("shell", command=f"Remove-Item {PATH} -ErrorAction SilentlyContinue")
+if c.call("shell", command="@(Get-Process notepad -ErrorAction SilentlyContinue).Count")[0] != "0": sys.exit("Notepad is already open on the host; close it first, this test ends Notepad")
+t, e = c.call("window", op="list"); show("helper window hidden", "PowerShell" not in t, t)
+t, e = c.call("shell", command=f"Set-Content {PATH} 'start'; Start-Process notepad {PATH}"); show("shell", not e, t)
+t, e = c.call("wait_for", query="Text editor"); show("notepad opened", not e, t)
+ed = ref("Text editor"); c.call("look")
+TEXT = 'Bonjour é à ç € "quotes" #1'
+t, e = do({"do": "set", "id": ed, "value": TEXT}); show("set text, only changes reported", not e and "changes" in t and TEXT.replace('"', '\\"') in t and len(t) < 900, t)
+t, e = do({"do": "focus", "id": ed}, {"do": "key", "keys": "ctrl+end"}, {"do": "type", "text": "\nligne 2 ü"}); show("type accents and newline", not e and "ligne 2 ü" in t, t)
+LONG = "teh wrod (a) fox_2 @ C:\\Temp é à ü ç €uro 'ok'? ~| {x}=[1+2];\n" * 3
+c.call("shell", command="Set-Clipboard 'keep me'")
+do({"do": "set", "id": ed, "value": ""}, {"do": "paste", "id": ed, "text": LONG}, look=False); t, e = c.call("look", full=True); show("multi-line paste exact", LONG.strip().replace("\n", "\\n")[:190] in t, t)
+t, e = c.call("shell", command="Get-Clipboard"); show("clipboard restored", t == "keep me", t)
+do({"do": "set", "id": ed, "value": TEXT + "\nligne 2 ü"})
+t, e = do({"do": "invoke", "id": ref("File", "menuitem")}); m = re.search(r'(e\d+) menuitem "Save[^"]*"', t); show("menu opens and is readable", bool(m), t)
+if m: t, e = do({"do": "invoke", "id": m[1]}); show("menu item saves", not e, t)
+t, e = c.call("shell", command=f"[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -Raw {PATH}"); show("file content exact", t.replace("\r", "") == TEXT + "\nligne 2 ü", t)
+t, e = do({"do": "key", "keys": "ctrl+f"}, {"do": "wait", "ms": 700}); show("find box appears", "+ " in t or "win " in t, t)
+t, e = do({"do": "invoke", "id": "e999999"}, {"do": "key", "keys": "esc"}); show("unknown id is refused", e and "stale_ref" in t and "1 later steps not run" in t, t)
+t, e = do({"do": "click", "at": [5000, 10]}); show("off-screen click refused", e and "outside" in t, t)
+old = ed
+c.call("shell", command="Get-Process notepad | Stop-Process"); time.sleep(0.5)
+t, e = do({"do": "invoke", "id": old}, look=False); show("closed app gives stale_ref", e and "stale_ref" in t, t)
+
+t, e = c.call("shell", command="Start-Process control 'folders'"); t, e = c.call("wait_for", query="Restore Defaults"); show("folder options opened", not e, t)
+t, _ = c.call("look", full=True); m = re.search(r'(e\d+) checkbox "Show recently used files" (on|off)', t); show("checkbox state readable, no taskbar", bool(m) and "Task View" not in t, t)
+if m:
+    want = "off" if m[2] == "on" else "on"
+    t, e = do({"do": "toggle", "id": m[1]}); show("checkbox toggles", re.search(rf"~ {m[1]} (focused )?{want}", t) is not None, t)
+t, e = do({"do": "invoke", "id": ref("Cancel", "button")}); show("dialog cancelled", not e, t)
+
+t, e = c.call("shell", command="Get-Item C:\\nope"); show("shell error reported", "error:" in t, t)
+t, e = c.call("shell", command="cmd /c exit 3"); show("exit code reported", "exit code 3" in t, t)
+t, e = c.call("shell", command="Start-Sleep 20", timeout=2); show("shell timeout", e and "timeout" in t, t)
+t, e = c.call("shell", command="1..5000 -join ','"); show("long output cut", "omitted" in t and len(t) < 4200, str(len(t)))
+t, e = c.call("wait_for", query="zzz-not-there", timeout=1); show("wait_for timeout", e, t)
+t, e = c.call("shell", command="[Environment]::Exit(1)"); show("script death detected", e and ("script_stopped" in t), t)
+t, e = c.call("look", scope="desktop"); show("script restarts by itself", not e and "Start" in t, t)
+t, e = c.call("session", op="reconnect"); show("reconnect", not e, t)
+t, e = c.call("shell", command=f"Remove-Item {PATH}; Test-Path {PATH}"); show("cleanup", t == "False", t)
+c.close(); print(f"{bad} failed, {time.time()-start:.0f}s"); sys.exit(bool(bad))

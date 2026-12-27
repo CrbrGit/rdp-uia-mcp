@@ -1,0 +1,66 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    # Built on Debian 12 so the program also runs on older distributions.
+    container: rust:1-bookworm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: apt-get update && apt-get install -y --no-install-recommends cmake
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - run: mkdir -p dist/${{ matrix.arch }} && cp target/release/rdp-uia-mcp dist/${{ matrix.arch }}/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist
+  helper:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Windows PowerShell 5.1, as on a stock machine.
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\helper.ps1
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, helper]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: dist-*, path: dist, merge-multiple: true }
+      - name: Attach programs to the release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir out
+          for a in amd64 arm64; do chmod +x "dist/$a/rdp-uia-mcp"; tar -czf "out/rdp-uia-mcp-linux-$a.tar.gz" -C "dist/$a" rdp-uia-mcp; done
+          (cd out && sha256sum *.tar.gz > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --generate-notes out/*
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.ref_name }}
