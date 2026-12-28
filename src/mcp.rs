@@ -253,6 +253,9 @@ impl Live {
 
     async fn act(&mut self, cfg: &Config, a: &Args) -> Result<String, Fail> {
         let steps = a.get("steps").and_then(Value::as_array).ok_or_else(|| fail("failed", "missing 'steps'"))?;
+        // Starting the script uses the Run dialog, so do it before the steps rather than between them.
+        // A failure is not fatal: keyboard and mouse steps work without it.
+        let _ = self.session(cfg).await?.ensure_helper().await;
         let mut out = String::new();
         let mut failed = false;
         for (i, st) in steps.iter().enumerate() {
