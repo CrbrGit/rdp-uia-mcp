@@ -33,6 +33,41 @@ function Invoke-Shell($a) {
   } finally { $ps.Dispose() }
 }
 
+# Reads pixels with the OCR built into Windows, for areas without readable text. The image stays in memory.
+function Read-Pixels($area) {
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms, System.Runtime.WindowsRuntime
+  [void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+  [void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime]
+  [void][Windows.Graphics.Imaging.SoftwareBitmap, Windows.Foundation, ContentType=WindowsRuntime]
+  $asTask = [WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+  function Wait-For($op, $type) {
+    $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); if (-not $t.Wait(8000)) { throw 'OCR took too long' }; $t.Result }
+  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+  if (-not $engine) { return @{ lang = ''; lines = @() } }
+  $r = [Drawing.Rectangle]::Intersect([Windows.Forms.SystemInformation]::VirtualScreen, (New-Object Drawing.Rectangle $area))
+  if ($r.Width -lt 1 -or $r.Height -lt 1) { throw 'that area is not on screen' }
+  # Small interface text is read better at twice its size. Tiny images are refused, so they get a border.
+  $scale = if ([Math]::Max($r.Width, $r.Height) * 2 -le [Windows.Media.Ocr.OcrEngine]::MaxImageDimension) { 2 } else { 1 }
+  $shot = New-Object Drawing.Bitmap $r.Width, $r.Height; $big = $null; $ms = New-Object IO.MemoryStream
+  try {
+    $g = [Drawing.Graphics]::FromImage($shot); try { $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size) } finally { $g.Dispose() }
+    $big = New-Object Drawing.Bitmap ([Math]::Max(80, $r.Width * $scale)), ([Math]::Max(80, $r.Height * $scale))
+    $g = [Drawing.Graphics]::FromImage($big)
+    try { $g.Clear($shot.GetPixel(0, 0)); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($shot, 0, 0, $r.Width * $scale, $r.Height * $scale) } finally { $g.Dispose() }
+    $big.Save($ms, [Drawing.Imaging.ImageFormat]::Bmp); $ms.Position = 0
+    $dec = Wait-For ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync([IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($ms))) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bmp = Wait-For ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $res = Wait-For ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+    $lines = foreach ($l in $res.Lines) {
+      $x1 = $y1 = [double]::MaxValue; $x2 = $y2 = 0
+      foreach ($w in $l.Words) { $b = $w.BoundingRect; $x1 = [Math]::Min($x1, $b.X); $y1 = [Math]::Min($y1, $b.Y); $x2 = [Math]::Max($x2, $b.X + $b.Width); $y2 = [Math]::Max($y2, $b.Y + $b.Height) }
+      @{ at = @([int]($r.X + ($x1 + $x2) / 2 / $scale), [int]($r.Y + ($y1 + $y2) / 2 / $scale)); t = "$($l.Text)" }
+    }
+    return @{ lang = $engine.RecognizerLanguage.LanguageTag; lines = @($lines) }
+  } finally { $ms.Dispose(); $shot.Dispose(); if ($big) { $big.Dispose() } }
+}
+
 while ($true) {
   $json = [H]::Receive()
   if ($null -eq $json) { break }
@@ -40,6 +75,9 @@ while ($true) {
   if ($q.op -eq 'shell') {
     try { $r = @{ id = $q.id; ok = (Invoke-Shell $q.args) } } catch { $r = @{ id = $q.id; err = @{ code = 'failed'; msg = "$_" } } }
     [H]::Send((ConvertTo-Json $r -Compress -Depth 5))
+  } elseif ($q.op -eq 'ocr') {
+    try { $r = @{ id = $q.id; ok = (Read-Pixels @($q.args.rect)) } } catch { $r = @{ id = $q.id; err = @{ code = 'failed'; msg = "$_" } } }
+    [H]::Send((ConvertTo-Json $r -Compress -Depth 6))
   } else { [H]::Send([H]::Handle($json)) }
 }
 [Environment]::Exit(0)

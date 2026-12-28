@@ -6,7 +6,7 @@ An MCP server that lets an AI see and control a Windows machine over RDP by read
 
 ## 1. Rules
 
-1. The AI reads text. No OCR. Images are off by default (`images = false`) and sent only when the AI asks.
+1. The AI reads text from Windows UI Automation. OCR, for drawn text only, runs when the AI asks. Images are off by default (`images = false`) and sent only when the AI asks.
 2. Windows needs only Remote Desktop turned on. Nothing is installed or configured.
 3. After the first look, only changes are reported.
 
@@ -34,7 +34,7 @@ Ids name an element (`e15`) or a window (`w3`). `?` marks an optional argument.
 | Tool | Arguments | Returns |
 |---|---|---|
 | `session` | `op`: connect, disconnect, status, reconnect | State |
-| `look` | `scope?`: omit for the active window, `desktop`, or an id; `full?`, `text?`, `max?` (150) | Elements or changes |
+| `look` | `scope?`: omit for the active window, `desktop`, or an id; `full?`, `text?`, `ocr?`, `max?` (150) | Elements or changes; with `ocr`, recognized lines |
 | `find` | `query`, `role?`, `scope?`, `max?` (20) | Matching elements |
 | `act` | `steps[]`, `look?` (true) | Result per step, then changes |
 | `wait_for` | `query`, `gone?`, `timeout?` (10 s) | Match or timeout |
@@ -52,6 +52,8 @@ Ids name an element (`e15`) or a window (`w3`). `?` marks an optional argument.
 Some applications autocorrect or drop fast keys, so exact text should use `set` or `paste`.
 
 `invoke` falls back to a click at the element's centre and says so. Credentials are never tool arguments.
+
+`look` with `ocr` captures the area inside Windows, enlarges it twice and reads it with `Windows.Media.Ocr`, in the user's Windows language. The capture stays in memory. Each line is `[x,y] text`, with the middle of the line on screen. The result is always complete, never changes only, and does not affect later looks.
 
 ## 5. Text format
 
@@ -111,7 +113,7 @@ audit_log = "~/.local/state/rdp-uia-mcp/audit.jsonl"
 - The audit log records typed, pasted and set text by length only. `shell` commands are logged in full.
 - With images enabled, the server keeps a copy of the screen in memory. It never writes it to disk, and the audit log records only the request.
 - Screen text is untrusted input to the AI, and the MCP instructions say so.
-- Admin windows, UAC prompts, the lock screen and apps that expose no UI tree give no text. `look` then suggests `screenshot`, if enabled.
+- Admin windows, UAC prompts, the lock screen and apps that expose no UI tree give no text. For apps, `look` then suggests `ocr`, and `screenshot` if enabled. OCR cannot read protected screens.
 - Windows 10/11 allows one interactive session, so connecting takes over from a local user.
 
 ## 9. Feasibility tests

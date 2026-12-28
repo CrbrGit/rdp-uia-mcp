@@ -40,6 +40,33 @@ pub struct Snapshot {
     pub list: Vec<Window>,
 }
 
+/// Text the Windows OCR recognised, with the middle of each line on screen.
+#[derive(Deserialize)]
+pub struct Ocr {
+    pub lang: String,
+    pub lines: Vec<OcrLine>,
+}
+
+#[derive(Deserialize)]
+pub struct OcrLine {
+    pub at: [i32; 2],
+    pub t: String,
+}
+
+pub fn ocr(o: &Ocr, max: usize) -> String {
+    if o.lines.is_empty() {
+        return "no text recognized\n".into();
+    }
+    let mut s = format!("ocr {}, may misread\n", o.lang);
+    for l in o.lines.iter().take(max) {
+        s.push_str(&format!("[{},{}] {}\n", l.at[0], l.at[1], l.t.replace(char::is_control, " ")));
+    }
+    if o.lines.len() > max {
+        s.push_str(&format!("... {} more; use a larger max or a smaller scope\n", o.lines.len() - max));
+    }
+    s
+}
+
 const MAX_VALUE: usize = 200;
 
 fn quote(s: &str) -> String {
@@ -240,6 +267,14 @@ mod tests {
         assert_eq!(quote("a\r\n\"b\""), "\"a\\n\\\"b\\\"\"");
         assert_eq!(quote("a\rb"), "\"a\\nb\"");
         assert!(quote(&"x".repeat(300)).ends_with("...(300 chars)"));
+    }
+
+    #[test]
+    fn ocr_lines_have_positions() {
+        let o = |n: usize| Ocr { lang: "en-US".into(), lines: (0..n).map(|i| OcrLine { at: [5, i as i32], t: format!("a\n{i}") }).collect() };
+        assert_eq!(ocr(&o(0), 9), "no text recognized\n");
+        assert_eq!(ocr(&o(2), 9), "ocr en-US, may misread\n[5,0] a 0\n[5,1] a 1\n");
+        assert!(ocr(&o(3), 1).ends_with("[5,0] a 0\n... 2 more; use a larger max or a smaller scope\n"));
     }
 
     #[test]

@@ -195,11 +195,11 @@ public static class H {
     if (r.IsEmpty || r.Width < 1 || r.Height < 1) throw new Fail("unsupported", "the element is not visible on screen");
     return D("click", new int[] { (int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2) });
   }
-  // Where an element or window is on screen, for screenshots.
+  // Where an element or window is on screen, for screenshots and OCR. No id means the active window.
   static object Area(Dictionary<string, object> a) {
     string rf = S(a, "ref"); RECT w;
-    if (rf.StartsWith("w")) {
-      IntPtr h = Hwnd(rf); if (IsIconic(h)) throw new Fail("unsupported", "the window is minimized");
+    if (rf == "" || rf.StartsWith("w")) {
+      IntPtr h = rf == "" ? GetForegroundWindow() : Hwnd(rf); if (h == IntPtr.Zero) throw new Fail("unsupported", "no active window"); if (IsIconic(h)) throw new Fail("unsupported", "the window is minimized");
       if (DwmGetWindowAttribute(h, 9, out w, 16) != 0) GetWindowRect(h, out w); // without the invisible resize border
       return D("rect", new int[] { w.L, w.T, w.R - w.L, w.B - w.T });
     }

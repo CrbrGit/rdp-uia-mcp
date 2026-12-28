@@ -70,6 +70,7 @@ pub fn tools(access: Access, images: bool) -> Vec<Tool> {
                 "scope": s("Omit for the active window; 'desktop' for the window list and taskbar; or an id"),
                 "full": {"type": "boolean", "description": "Everything, not just changes"},
                 "text": {"type": "boolean", "description": "Include duplicate labels and images"},
+                "ocr": {"type": "boolean", "description": "Recognize drawn text when there is no readable text (canvas, game); may misread. Lines: [x,y] text, for click"},
                 "max": {"type": "integer", "description": "Default 150"}
             }),
             &[],
@@ -172,19 +173,38 @@ impl Live {
         serde_json::from_value(v).map_err(|e| fail("failed", format!("bad reply from the script: {e}")))
     }
 
+    /// Text recognised from pixels, by the OCR that ships with Windows.
+    async fn ocr(&mut self, cfg: &Config, scope: &str, max: usize) -> Result<String, Fail> {
+        let s = self.session(cfg).await?;
+        let rect = if scope == "desktop" {
+            json!([0, 0, s.size.0, s.size.1])
+        } else {
+            s.call("rect", json!({"ref": scope}), CALL).await?["rect"].take()
+        };
+        s.settle(Duration::from_millis(250), Duration::from_secs(2)).await;
+        let v = s.call("ocr", json!({"rect": rect}), Duration::from_secs(30)).await?;
+        let found: ui::Ocr = serde_json::from_value(v).map_err(|e| fail("failed", format!("bad reply from the script: {e}")))?;
+        if found.lang.is_empty() {
+            return Err(fail("unsupported", "Windows has no OCR language installed for this user"));
+        }
+        Ok(ui::ocr(&found, max))
+    }
+
     async fn look(&mut self, cfg: &Config, a: &Args) -> Result<String, Fail> {
         let max = int(a, "max").unwrap_or(150).clamp(1, 2000) as usize;
+        if flag(a, "ocr", false) {
+            return self.ocr(cfg, str_of(a, "scope"), max).await;
+        }
         let snap = self.snap(cfg, str_of(a, "scope"), flag(a, "text", false)).await?;
         let mut out = ui::windows(&snap.list);
         if snap.wins.is_empty() && snap.list.is_empty() {
             return Ok(format!("no active window; try scope=desktop{}", if cfg.server.images { ", or screenshot" } else { "" }));
         }
         out.push_str(&self.seen.render(&snap.wins, flag(a, "full", false), max));
-        if cfg.server.images
-            && !str_of(a, "scope").starts_with('e')
+        if !str_of(a, "scope").starts_with('e')
             && let Some(why) = Seen::gap(&snap.wins)
         {
-            out.push_str(&format!("({why}; screenshot may show more)\n"));
+            out.push_str(&format!("({why}; try look with ocr{})\n", if cfg.server.images { ", or screenshot" } else { "" }));
         }
         Ok(out)
     }

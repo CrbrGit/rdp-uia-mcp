@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as d:
     c.call("shell", command=f"$box = Start-Process conhost -PassThru -ArgumentList 'powershell -NoProfile -WindowStyle Hidden -EncodedCommand {e}'")
     t, err = c.call("wait_for", query="rdpmcp canvas"); show("painted window opened", not err, t)
     w = re.search(r'(w\d+) "rdpmcp canvas"', c.call("window", op="list")[0])[1]
-    t, _ = c.call("look", scope=w); show("look suggests a screenshot", "screenshot may show more" in t, t)
+    t, _ = c.call("look", scope=w); show("look suggests a screenshot", "or screenshot" in t, t)
     t, im = shot(c, "canvas", id=w); x0, y0 = map(int, re.search(r"\[(\d+),(\d+)\]", t).groups())
     red = [(x, y) for y, r in enumerate(im[2]) for x in range(im[0]) if r[x*3] > 200 and r[x*3+1] < 60 and r[x*3+2] < 60 and y > 40]
     show("crop shows the painted square", 2200 < len(red) < 2600, len(red))
@@ -90,7 +90,7 @@ Start-Process $x "--user-data-dir=$d\\u --no-first-run --no-default-browser-chec
             time.sleep(0.25)
         t = c.call("look", scope=m[1], full=True)[0] if m else "no window"
         show(f"{name}: page seen on the first look", "document \"rdpmcp page" in t and (hint or "Hello there" in t), t[-500:])
-        show(f"{name}: {'hint' if hint else 'no hint'}", m and ("web page; screenshot" in t) == hint, t[-500:])
+        show(f"{name}: {'hint' if hint else 'no hint'}", m and ("web page; try look with ocr, or screenshot" in t) == hint, t[-500:])
         if m: c.call("window", op="close", id=m[1]); time.sleep(2)
         t, _ = c.call("shell", command="Remove-Item -Recurse -Force $env:TEMP\\rdpmcp-page; Test-Path $env:TEMP\\rdpmcp-page"); show("  browser files removed", t == "False", t)
 

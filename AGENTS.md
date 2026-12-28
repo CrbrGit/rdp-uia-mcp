@@ -13,6 +13,7 @@ MCP server that reads and controls a Windows desktop over RDP as text. `README.m
 docker build -t rdp-mcp-build -f docker/build.Dockerfile docker   # once
 docker/cargo.sh build --locked
 docker/cargo.sh test --locked
+tests/ocr.py               # live checks of OCR
 tests/screenshot.py        # live checks of the screenshot tool
 tests/scenario.py          # live checks, about 40 s; needs a configured, disposable Windows machine
 ```
@@ -22,7 +23,7 @@ GitHub runs the unit tests, `tests/helper.ps1` on Windows, and the Docker image 
 ## Rules
 
 - Nothing gets installed on Windows: the helper uses only what ships with it (PowerShell 5.1, .NET Framework) and leaves no program or startup entry.
-- The AI reads text. No OCR. The `screenshot` tool is off by default, and no image is ever sent without the AI asking.
+- The AI reads text from UI Automation. OCR is only for drawn text and only when the AI asks (`look` with `ocr`), using what ships with Windows. The `screenshot` tool is off by default, and no image is ever sent without the AI asking.
 - If antivirus or policy blocks the helper, report `script_blocked`. Never work around it.
 - Tokens matter: keep tool schemas and output short. A unit test limits the schema size.
 - Never commit credentials, host details, libraries or build output. Tests must close only what they opened.
