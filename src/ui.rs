@@ -211,6 +211,17 @@ pub fn find<'a>(trees: &'a [Tree], query: &str, role: &str) -> Vec<&'a Node> {
         .collect()
 }
 
+/// Whether something new shows this text. Input fields hold what was just typed, such as the command in the
+/// Run dialog, and the desktop has icons named after programs, so neither proves that a program opened.
+pub fn appeared(trees: &[Tree], query: &str) -> bool {
+    let q = query.to_lowercase();
+    let has = |s: &str| s.to_lowercase().contains(&q);
+    trees
+        .iter()
+        .filter(|t| t.title != "Program Manager")
+        .any(|t| has(&t.title) || t.n.iter().any(|n| has(&n.n) || (!matches!(n.r.as_str(), "edit" | "combobox" | "document") && has(&n.v))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +278,15 @@ mod tests {
         assert_eq!(quote("a\r\n\"b\""), "\"a\\n\\\"b\\\"\"");
         assert_eq!(quote("a\rb"), "\"a\\nb\"");
         assert!(quote(&"x".repeat(300)).ends_with("...(300 chars)"));
+    }
+
+    #[test]
+    fn typed_commands_and_desktop_icons_do_not_count_as_opened() {
+        let t = |title: &str, n| [Tree { rf: "w1".into(), title: title.into(), focused: true, blank: false, n }];
+        assert!(!appeared(&t("Run", vec![node(1, "combobox", "Open:", "notepad a.txt", ""), node(2, "edit", "Open:", "notepad a.txt", "")]), "notepad"));
+        assert!(!appeared(&t("Program Manager", vec![node(1, "listitem", "Google Chrome", "", "")]), "chrome"));
+        assert!(appeared(&t("a.txt - Notepad", vec![]), "notepad"));
+        assert!(appeared(&t("Folder", vec![node(1, "listitem", "a.txt", "2 KB", "")]), "2 kb"));
     }
 
     #[test]

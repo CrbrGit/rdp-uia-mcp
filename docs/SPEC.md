@@ -47,7 +47,9 @@ Ids name an element (`e15`) or a window (`w3`). `?` marks an optional argument.
 - **By element:** `invoke`, `set`, `toggle`, `select`, `expand`, `collapse`, `focus`
 - **Raw RDP input, by id or position:** `click`, `double`, `right`, `drag`, `wheel`
 - **Text at the cursor:** `paste` (exact, through the clipboard, whose text is restored) or `type` (real keys)
-- **Other:** `key`, `wait`
+- **Other:** `key`, `wait` (a fixed time in `ms`, or until `text` appears in the active window, with `ms` as the limit, 10 s by default)
+
+`wait` with `text` looks at window titles, names and row values. It ignores what input fields contain, such as the command in the Run dialog, and the desktop's icons. If the text does not appear, the step fails and later steps do not run.
 
 Some applications autocorrect or drop fast keys, so exact text should use `set` or `paste`.
 

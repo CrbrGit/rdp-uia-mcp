@@ -47,6 +47,11 @@ if m:
     t, e = do({"do": "toggle", "id": m[1]}); show("checkbox toggles", re.search(rf"~ {m[1]} (focused )?{want}", t) is not None, t)
 t, e = do({"do": "invoke", "id": ref("Cancel", "button")}); show("dialog cancelled", not e, t)
 
+RUN = [{"do": "key", "keys": "win+r"}, {"do": "wait", "text": "Run"}]
+t, e = do(*RUN, {"do": "paste", "text": "control folders"}, {"do": "wait", "text": "folders", "ms": 700}, {"do": "key", "keys": "enter"}); show("wait ignores the typed command, stops later steps", e and "did not appear" in t and "1 later steps not run" in t, t)
+t, e = do({"do": "key", "keys": "enter"}, {"do": "wait", "text": "Restore Defaults"}); show("wait step sees the opened window", not e and "Restore Defaults" in t, t)
+t, e = do({"do": "key", "keys": "esc"}, look=False); show("dialog closed", not e, t)
+
 t, e = c.call("shell", command="Get-Item C:\\nope"); show("shell error reported", "error:" in t, t)
 t, e = c.call("shell", command="cmd /c exit 3"); show("exit code reported", "exit code 3" in t, t)
 t, e = c.call("shell", command="Start-Sleep 20", timeout=2); show("shell timeout", e and "timeout" in t, t)

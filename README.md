@@ -60,6 +60,18 @@ An `act` call, using ids from `look`:
 ]}
 ```
 
+To open a program in one call, wait for its window or text instead of a fixed time:
+
+```json
+{"steps": [
+  {"do": "key", "keys": "win+r"},
+  {"do": "wait", "text": "Run"},
+  {"do": "paste", "text": "notepad"},
+  {"do": "key", "keys": "enter"},
+  {"do": "wait", "text": "Notepad"}
+]}
+```
+
 Options: `--config FILE` uses another configuration file, so you can register one server per Windows machine. `--version` prints the version. Set `RDP_MCP_LOG=debug` for logs on stderr.
 
 ## Drawn text (OCR)

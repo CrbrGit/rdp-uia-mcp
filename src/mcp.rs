@@ -80,7 +80,7 @@ pub fn tools(access: Access, images: bool) -> Vec<Tool> {
         t(
             "act",
             "Run steps in order, stopping at the first failure, then report changes. By id: invoke (press/open), set (replace value), toggle, select, expand, collapse, focus. \
-             Mouse, by id or at [x,y]: click, double, right, wheel (n notches, negative is down), drag (at, to). Text at the cursor: paste (exact) or type (real keys; apps may autocorrect). key (keys, e.g. ctrl+s), wait (ms).",
+             Mouse, by id or at [x,y]: click, double, right, wheel (n notches, negative is down), drag (at, to). Text at the cursor: paste (exact) or type (real keys; apps may autocorrect). key (keys, e.g. ctrl+s), wait (ms, or until text appears in the active window: use after opening something).",
             json!({
                 "steps": {"type": "array", "items": {"type": "object", "properties": {
                     "do": {"enum": ["invoke", "set", "toggle", "select", "expand", "collapse", "focus", "click", "double", "right", "wheel", "drag", "paste", "type", "key", "wait"]},
@@ -209,12 +209,33 @@ impl Live {
         Ok(out)
     }
 
+    /// Waits until the active window shows the text. Windows that are still opening may fail to answer, so those errors are retried.
+    async fn appear(&mut self, cfg: &Config, text: &str, limit: Duration) -> Result<(), Fail> {
+        let end = Instant::now() + limit;
+        loop {
+            let late = match self.snap(cfg, "", true).await {
+                Ok(s) if ui::appeared(&s.wins, text) => return Ok(()),
+                Ok(_) => fail("timeout", "the text did not appear"),
+                Err(e) if matches!(e.code.as_str(), "stale_ref" | "timeout" | "failed" | "access_denied") => e,
+                Err(e) => return Err(e),
+            };
+            if Instant::now() >= end {
+                return Err(late);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     async fn step(&mut self, cfg: &Config, a: &Args) -> Result<String, Fail> {
         let act = need(a, "do")?;
         let id = str_of(a, "id");
         let s = self.session(cfg).await?;
         match act {
             "key" => s.key(need(a, "keys")?).await?,
+            "wait" if !str_of(a, "text").is_empty() => {
+                let limit = int(a, "ms").unwrap_or(10_000).clamp(0, 60_000) as u64;
+                return self.appear(cfg, str_of(a, "text"), Duration::from_millis(limit)).await.map(|()| String::new());
+            }
             "wait" => tokio::time::sleep(Duration::from_millis(int(a, "ms").unwrap_or(500).clamp(0, 5000) as u64)).await,
             "type" => {
                 if !id.is_empty() {
