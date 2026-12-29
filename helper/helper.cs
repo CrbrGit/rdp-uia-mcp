@@ -21,6 +21,7 @@ public static class H {
     try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
     chan = WTSVirtualChannelOpenEx(0xFFFFFFFF, name, 1);
     if (chan == IntPtr.Zero) throw new Exception("cannot open RDP channel, error " + Marshal.GetLastWin32Error());
+    LeaveFront();
   }
   public static void Send(string json) {
     byte[] p = Encoding.UTF8.GetBytes(json);
@@ -175,6 +176,7 @@ public static class H {
       IntPtr bar = FindWindow("Shell_TrayWnd", null); if (bar != IntPtr.Zero) wins.Add(Tree(AutomationElement.FromHandle(bar), bar, WRef(bar), text));
       return D("wins", wins, "list", List());
     }
+    if (scope == "") LeaveFront();
     IntPtr h = scope.StartsWith("w") ? Hwnd(scope) : GetForegroundWindow();
     if (h == IntPtr.Zero) return D("wins", wins);
     foreach (IntPtr p in Popups(h)) { try { wins.Add(Tree(AutomationElement.FromHandle(p), p, WRef(p), text)); } catch (ElementNotAvailableException) { } }
@@ -216,6 +218,12 @@ public static class H {
     } catch (ElementNotAvailableException) { return true; } // choosing it closed its list
     catch (InvalidOperationException) { return true; }
   }
+  // Text set by a program does not make a classic combo box tell its dialog, so OK stays disabled in the Run box. Say it for it.
+  static void TellCombo(AutomationElement e) {
+    IntPtr h = new IntPtr(e.Current.NativeWindowHandle); if (h == IntPtr.Zero) return;
+    if (Class(h) == "Edit") h = GetAncestor(h, 1);
+    if (Class(h) == "ComboBox") PostMessage(GetAncestor(h, 1), 0x111, new IntPtr(5 << 16 | (GetDlgCtrlID(h) & 0xFFFF)), h); // WM_COMMAND, CBN_EDITCHANGE
+  }
   static object Do(Dictionary<string, object> a) {
     AutomationElement e = El(S(a, "ref")); string act = S(a, "do"); object p;
     switch (act) {
@@ -226,7 +234,7 @@ public static class H {
         return At(e);
       case "set":
         if (!e.Current.IsEnabled) throw new ElementNotEnabledException();
-        if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p) && !((ValuePattern)p).Current.IsReadOnly) { ((ValuePattern)p).SetValue(S(a, "value")); return D("via", "value"); }
+        if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p) && !((ValuePattern)p).Current.IsReadOnly) { ((ValuePattern)p).SetValue(S(a, "value")); TellCombo(e); return D("via", "value"); }
         if (e.TryGetCurrentPattern(TextPattern.Pattern, out p)) { e.SetFocus(); return D("type", true); }
         throw new Fail("unsupported", "this element's value cannot be set");
       case "toggle": P<TogglePattern>(e, TogglePattern.Pattern, "be toggled").Toggle(); break;
@@ -244,6 +252,21 @@ public static class H {
   }
 
   // ---- Windows
+  // The script's own hidden console can stay the active window after it starts, so hand over to the window below it, or the desktop.
+  static void LeaveFront() {
+    IntPtr me = GetConsoleWindow(); if (me == IntPtr.Zero || GetForegroundWindow() != me) return;
+    IntPtr next = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (h == me || !Seen(h) || IsIconic(h) || (GetWindowLong(h, -20) & 0x08000080) != 0 || Title(h) == "") return true; // tool windows and those that never take focus
+      next = h; return false;
+    }, IntPtr.Zero);
+    if (next == IntPtr.Zero) next = FindWindow("Progman", null); // nothing open: the desktop
+    if (next != IntPtr.Zero) SetForegroundWindow(next);
+    for (int i = 0; i < 10 && GetForegroundWindow() == me; i++) Thread.Sleep(20);
+  }
+  [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
   delegate bool EnumProc(IntPtr h, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr v);

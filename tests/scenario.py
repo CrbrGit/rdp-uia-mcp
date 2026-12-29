@@ -16,6 +16,7 @@ start = time.time()
 
 t, e = c.call("session", op="connect"); show("connect", not e, t)
 if e: sys.exit(1)
+t, e = c.call("look"); show("first look is not the script's own console", "conhost" not in t and "PowerShell" not in t, t)
 c.call("shell", command=f"Remove-Item {PATH} -ErrorAction SilentlyContinue")
 if c.call("shell", command="@(Get-Process notepad -ErrorAction SilentlyContinue).Count")[0] != "0": sys.exit("Notepad is already open on the host; close it first, this test ends Notepad")
 t, e = c.call("window", op="list"); show("helper window hidden", "PowerShell" not in t, t)
@@ -51,6 +52,8 @@ RUN = [{"do": "key", "keys": "win+r"}, {"do": "wait", "text": "Run"}]
 t, e = do(*RUN, {"do": "paste", "text": "control folders"}, {"do": "wait", "text": "folders", "ms": 700}, {"do": "key", "keys": "enter"}); show("wait ignores the typed command, stops later steps", e and "did not appear" in t and "1 later steps not run" in t, t)
 t, e = do({"do": "key", "keys": "enter"}, {"do": "wait", "text": "Restore Defaults"}); show("wait step sees the opened window", not e and "Restore Defaults" in t, t)
 t, e = do({"do": "key", "keys": "esc"}, look=False); show("dialog closed", not e, t)
+do(*RUN, look=False); t, e = do({"do": "set", "id": ref("Open:", "edit"), "value": "control folders"}, {"do": "key", "keys": "enter"}, {"do": "wait", "text": "Restore Defaults"}); show("set works in the Run box", not e and "Restore Defaults" in t, t)
+do({"do": "key", "keys": "esc"}, look=False)
 
 t, e = c.call("shell", command="Get-Item C:\\nope"); show("shell error reported", "error:" in t, t)
 t, e = c.call("shell", command="cmd /c exit 3"); show("exit code reported", "exit code 3" in t, t)
