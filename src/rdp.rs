@@ -1,5 +1,5 @@
 //! One RDP session: connection, raw input, and the helper reached through a virtual channel.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -147,10 +147,11 @@ fn frame(v: &Value) -> Vec<u8> {
 /// Per-session folder shared with Windows; removed when the session is dropped.
 struct ShareDir(PathBuf);
 impl ShareDir {
-    fn new() -> std::io::Result<Self> {
+    /// Inside the transfer folder when there is one, as copied files pass through here and can be large.
+    fn new(files: Option<&Path>) -> std::io::Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
-        let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
-        let dir = base.join(format!("rdp-uia-mcp-{}-{}", std::process::id(), nonce()));
+        let base = files.map(Path::to_path_buf).unwrap_or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir));
+        let dir = base.join(format!("{}rdp-uia-mcp-{}-{}", if files.is_some() { "." } else { "" }, std::process::id(), nonce()));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         std::fs::write(dir.join("helper.ps1"), HELPER_PS1)?;
         std::fs::write(dir.join("helper.cs"), HELPER_CS)?;
@@ -179,10 +180,41 @@ pub struct Session {
     pub size: (u16, u16),
     target: Target,
     images: bool,
+    files: Option<PathBuf>,
+}
+
+/// SHA-256 and size of a file, copying it on the way if asked.
+fn hash(from: &Path, to: Option<&Path>) -> std::io::Result<(String, u64)> {
+    use std::io::{Read, Write};
+    let mut from = std::fs::File::open(from)?;
+    let mut to = to.map(std::fs::File::create).transpose()?;
+    let (mut h, mut size, mut buf) = (Sha256::new(), 0, vec![0; 1 << 20]);
+    loop {
+        let n = from.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        if let Some(to) = &mut to {
+            to.write_all(&buf[..n])?;
+        }
+        size += n as u64;
+    }
+    Ok((h.finalize().iter().map(|b| format!("{b:02x}")).collect(), size))
+}
+
+/// A plain file name, so that nothing outside the transfer folder can be named.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']) && !name.contains(char::is_control)
+}
+
+/// Links are refused, as they could lead out of the folder.
+fn is_file(p: &Path) -> bool {
+    p.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
 impl Session {
-    pub async fn connect(t: &Target, images: bool) -> Result<Self, Fail> {
+    pub async fn connect(t: &Target, images: bool, files: Option<PathBuf>) -> Result<Self, Fail> {
         let bad = |e: anyhow::Error| fail("config", format!("{e:#}"));
         let password = t.password().map_err(bad)?;
         let (replies_tx, replies) = mpsc::unbounded_channel();
@@ -194,7 +226,7 @@ impl Session {
             link: Mutex::default(),
             replies: replies_tx,
         });
-        let share = ShareDir::new().map_err(|e| fail("config", format!("cannot create the shared folder: {e}")))?;
+        let share = ShareDir::new(files.as_deref()).map_err(|e| fail("config", format!("cannot create the shared folder{}: {e}", files.as_ref().map_or(String::new(), |f| format!(" in {}", f.display())))))?;
 
         let (pin, s) = (t.cert_sha256.clone(), shared.clone());
         let chan = shared.clone();
@@ -274,7 +306,7 @@ impl Session {
             ev.state.send_replace(State::Closed("connection closed".into()));
         });
 
-        let mut s = Self { tx, shared, replies, share, next_id: 1, helper_up: false, helper_error: None, size: (t.width, t.height), target: t.clone(), images };
+        let mut s = Self { tx, shared, replies, share, next_id: 1, helper_up: false, helper_error: None, size: (t.width, t.height), target: t.clone(), images, files };
         s.wait_logon().await?;
         Ok(s)
     }
@@ -481,7 +513,7 @@ impl Session {
             Err(e) if e.msg.contains(NO_CHANNEL) => {
                 self.tx.request_close();
                 sleep(Duration::from_secs(1)).await;
-                *self = Self::connect(&self.target.clone(), self.images).await?;
+                *self = Self::connect(&self.target.clone(), self.images, self.files.clone()).await?;
                 self.start_helper().await
             }
             r => r,
@@ -576,6 +608,54 @@ impl Session {
     }
 }
 
+impl Session {
+    /// Copies one file between the transfer folder and Windows. Windows sees only the copy, never the folder.
+    pub async fn copy(&mut self, put: bool, name: &str, path: &str, replace: bool) -> Result<String, Fail> {
+        const LIMIT: Duration = Duration::from_secs(600);
+        let dir = self.files.clone().ok_or_else(|| fail("disabled", "no transfer folder is configured"))?;
+        let name = if name.is_empty() { path.rsplit(['\\', '/']).next().unwrap_or("") } else { name };
+        if !plain_name(name) {
+            return Err(fail("failed", "name must be a plain file name in the transfer folder"));
+        }
+        let local = dir.join(name);
+        if put && !is_file(&local) {
+            return Err(fail("failed", format!("no file {}", local.display())));
+        }
+        if !put && !replace && local.symlink_metadata().is_ok() {
+            return Err(fail("failed", format!("{} exists; use replace or another name", local.display())));
+        }
+        self.ensure_helper().await?; // may start a new connection, with another shared folder
+        let stage = self.share.0.join("file");
+        let done = self.copy_through(put, name, path, replace, &local, &stage, LIMIT).await;
+        let _ = std::fs::remove_file(&stage);
+        done
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn copy_through(&mut self, put: bool, name: &str, path: &str, replace: bool, local: &Path, stage: &Path, limit: Duration) -> Result<String, Fail> {
+        let io = |e: std::io::Error| fail("failed", format!("transfer folder: {e}"));
+        let read = |from: PathBuf, to: Option<PathBuf>| async move { tokio::task::spawn_blocking(move || hash(&from, to.as_deref())).await.map_err(|e| fail("failed", e.to_string()))?.map_err(io) };
+        let sent = if put { Some(read(local.to_owned(), Some(stage.to_owned())).await?) } else { None };
+        let args = json!({"put": put, "name": name, "path": path, "replace": replace, "timeout_ms": limit.as_millis() as u64});
+        let v = self.call("copy", args, limit + Duration::from_secs(15)).await?;
+        if let Some(there) = v["exists"].as_str() {
+            return Err(fail("failed", format!("{there} exists on Windows; use replace or another path")));
+        }
+        let (sum, size) = match sent {
+            Some(s) => s,
+            None if is_file(stage) => read(stage.to_owned(), None).await?,
+            None => return Err(fail("failed", "the file did not arrive")),
+        };
+        if v["sha256"] != sum.as_str() || v["size"] != size {
+            return Err(fail("failed", "the copy differs from the original; copy it again"));
+        }
+        if !put {
+            std::fs::rename(stage, local).map_err(io)?;
+        }
+        Ok(format!("{} ({size} bytes)", if put { v["path"].as_str().unwrap_or(path).to_owned() } else { local.display().to_string() }))
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         self.tx.request_close();
@@ -599,6 +679,14 @@ mod tests {
         }
         assert_eq!(got, [json!({"id": 1, "ok": "é"}), json!({"id": 2})]);
         assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn only_plain_names_in_the_transfer_folder() {
+        assert!(plain_name("report 1.txt") && plain_name("é.zip"));
+        for bad in ["", ".", "..", ".hidden", "../x", "a/b", "a\\b", "c:x", "a\nb"] {
+            assert!(!plain_name(bad), "{bad:?}");
+        }
     }
 
     #[test]

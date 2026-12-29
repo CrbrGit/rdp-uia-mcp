@@ -225,6 +225,19 @@ public static class H {
     if (Class(h) == "Edit") h = GetAncestor(h, 1);
     if (Class(h) == "ComboBox") PostMessage(GetAncestor(h, 1), 0x111, new IntPtr(5 << 16 | (GetDlgCtrlID(h) & 0xFFFF)), h); // WM_COMMAND, CBN_EDITCHANGE
   }
+  // Scrolls the area the element is in by pages, negative is down. Without one that obeys, the caller turns the wheel there.
+  static object Scroll(AutomationElement e, int n) {
+    object o;
+    for (AutomationElement x = e; x != null && x != AutomationElement.RootElement; x = TreeWalker.ControlViewWalker.GetParent(x)) {
+      if (!x.TryGetCurrentPattern(ScrollPattern.Pattern, out o) || !((ScrollPattern)o).Current.VerticallyScrollable) continue;
+      ScrollPattern p = (ScrollPattern)o; double was = p.Current.VerticalScrollPercent, now = was;
+      for (int i = 0; i < Math.Min(Math.Abs(n), 50); i++) p.ScrollVertical(n < 0 ? ScrollAmount.LargeIncrement : ScrollAmount.LargeDecrement);
+      for (int i = 0; i < 10 && now == was; i++) { Thread.Sleep(30); now = p.Current.VerticalScrollPercent; }
+      if (now == was && (n < 0 ? was < 99.9 : was > 0.1)) break;
+      return D("percent", now < 0.01 ? 0 : now > 99.99 ? 100 : Math.Max(0.1, Math.Min(99.9, Math.Round(now, 1)))); // a page of a long list is a fraction
+    }
+    return At(e);
+  }
   static object Do(Dictionary<string, object> a) {
     AutomationElement e = El(S(a, "ref")); string act = S(a, "do"); object p;
     switch (act) {
@@ -247,6 +260,7 @@ public static class H {
       case "expand": P<ExpandCollapsePattern>(e, ExpandCollapsePattern.Pattern, "expand").Expand(); break;
       case "collapse": P<ExpandCollapsePattern>(e, ExpandCollapsePattern.Pattern, "collapse").Collapse(); break;
       case "focus": e.SetFocus(); break;
+      case "scroll": return Scroll(e, Convert.ToInt32(a["n"]));
       default: throw new Fail("unsupported", "unknown action " + act);
     }
     return D("via", act);
@@ -293,6 +307,7 @@ public static class H {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
@@ -323,11 +338,20 @@ public static class H {
     }, IntPtr.Zero);
     return r;
   }
+  // Untitled windows are often invisible helpers: click-through, never active, tiny, or part of another window.
+  static bool Helping(IntPtr h, RECT b) {
+    return (GetWindowLong(h, -20) & 0x08000020) != 0 || b.R - b.L < 60 || b.B - b.T < 40 || GetWindow(h, 4) != IntPtr.Zero;
+  }
+  static string Program(IntPtr h) {
+    uint pid; GetWindowThreadProcessId(h, out pid);
+    try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { return "unknown"; }
+  }
   static List<object> List() {
     List<object> r = new List<object>(); IntPtr fg = GetForegroundWindow();
     EnumWindows(delegate(IntPtr h, IntPtr l) {
-      if (!Seen(h) || (GetWindowLong(h, -20) & 0x80) != 0) return true; string t = Title(h); if (t == "" || Class(h) == "Progman" || t == "PopupHost") return true;
-      RECT b; GetWindowRect(h, out b); string s = (h == fg ? "focused " : "") + (IsIconic(h) ? "minimized" : IsZoomed(h) ? "maximized" : "");
+      if (!Seen(h) || (GetWindowLong(h, -20) & 0x80) != 0) return true; string t = Title(h); if (Class(h) == "Progman" || t == "PopupHost") return true;
+      RECT b; GetWindowRect(h, out b); if (t == "" && h != fg && Helping(h, b)) return true;
+      string s = (h == fg ? "focused " : "") + (IsIconic(h) ? "minimized" : IsZoomed(h) ? "maximized" : "") + (t == "" ? " untitled, from " + Program(h) : "");
       r.Add(D("ref", WRef(h), "title", t, "s", s.Trim(), "rect", new int[] { b.L, b.T, b.R - b.L, b.B - b.T })); return true;
     }, IntPtr.Zero);
     return r;
@@ -371,7 +395,9 @@ public static class H {
       case "min": ShowWindowAsync(h, 6); Expect(delegate() { return IsIconic(h); }, "minimize"); break;
       case "max": ShowWindowAsync(h, 3); Expect(delegate() { return IsZoomed(h); }, "maximize"); break;
       case "restore": bool small = IsIconic(h); ShowWindowAsync(h, 9); Expect(delegate() { return !IsIconic(h) && (small || !IsZoomed(h)); }, "restore"); break;
-      case "close": bool sent = PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); Expect(delegate() { return sent; }, "accept the close request"); break;
+      case "close": bool sent = PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); Expect(delegate() { return sent; }, "accept the close request");
+        for (int i = 0; i < 40; i++) { if (!IsWindow(h) || !Seen(h)) return D("closed", true); Thread.Sleep(50); }
+        return D("closed", false);
       case "move":
         object[] r = a.ContainsKey("rect") ? a["rect"] as object[] : null; if (r == null || r.Length != 4) throw new Fail("failed", "move needs rect [x,y,width,height]");
         bool moved = SetWindowPos(h, IntPtr.Zero, Convert.ToInt32(r[0]), Convert.ToInt32(r[1]), Convert.ToInt32(r[2]), Convert.ToInt32(r[3]), 0x14); Expect(delegate() { return moved; }, "move"); break;

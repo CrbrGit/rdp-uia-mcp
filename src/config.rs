@@ -39,11 +39,13 @@ pub struct Server {
     pub access: Access,
     pub images: bool,
     pub audit_log: String,
+    /// Transfer folder; the file tool exists only when this is set.
+    pub files: String,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        Self { access: Access::Full, images: false, audit_log: String::new() }
+        Self { access: Access::Full, images: false, audit_log: String::new(), files: String::new() }
     }
 }
 

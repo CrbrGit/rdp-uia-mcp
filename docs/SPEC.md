@@ -6,7 +6,7 @@ An MCP server that lets an AI see and control a Windows machine over RDP by read
 
 ## 1. Rules
 
-1. The AI reads text from Windows UI Automation. OCR, for drawn text only, runs when the AI asks. Images are off by default (`images = false`) and sent only when the AI asks.
+1. The AI reads text from Windows UI Automation. OCR, for drawn text only, runs when a window has almost no other text or when the AI asks. Images are off by default (`images = false`) and sent only when the AI asks.
 2. Windows needs only Remote Desktop turned on. Nothing is installed or configured.
 3. After the first look, only changes are reported.
 
@@ -39,12 +39,13 @@ Ids name an element (`e15`) or a window (`w3`). `?` marks an optional argument.
 | `act` | `steps[]`, `look?` (true) | Result per step, then changes |
 | `wait_for` | `query`, `gone?`, `timeout?` (10 s) | Match or timeout |
 | `window` | `op`: list, focus, move, min, max, restore, close; `id?`, `rect?` | Windows or result |
+| `file` | `op`: to_windows, from_windows; `path` (Windows), `name?` (transfer folder), `replace?` | Where the copy is, and its size. Listed only when `files` is set |
 | `shell` | `command`, `timeout?` (30 s), `max_chars?` (4000) | Exit code, output |
 | `screenshot` | `id?` or `rect?` [x,y,width,height]; neither means the whole screen | One PNG at full size and its position on screen. Listed only when `images = true` |
 
 `act` steps, stopping at the first failure:
 
-- **By element:** `invoke`, `set`, `toggle`, `select`, `expand`, `collapse`, `focus`
+- **By element:** `invoke`, `set`, `toggle`, `select`, `expand`, `collapse`, `focus`, `scroll` (`n` pages, negative is down, default -1; reports the position)
 - **Raw RDP input, by id or position:** `click`, `double`, `right`, `drag`, `wheel`
 - **Text at the cursor:** `paste` (exact, through the clipboard, whose text is restored) or `type` (real keys)
 - **Other:** `key`, `wait` (a fixed time in `ms`, or until `text` appears in the active window, with `ms` as the limit, 10 s by default)
@@ -56,6 +57,12 @@ Some applications autocorrect or drop fast keys, so exact text should use `set` 
 `invoke` falls back to a click at the element's centre and says so. Credentials are never tool arguments.
 
 `look` with `ocr` captures the area inside Windows, enlarges it twice and reads it with `Windows.Media.Ocr`, in the user's Windows language. The capture stays in memory. Each line is `[x,y] text`, with the middle of the line on screen. The result is always complete, never changes only, and does not affect later looks.
+
+The same OCR runs by itself when a window has fewer than three readable elements besides its title bar, or shows a web page without readable text (then only the page is read). Text already read normally is left out, and later looks report only changed lines.
+
+To save calls, the first `look` also lists the other windows, `window` `focus` returns the window's content, and `window` `close` says whether it closed and what is still open.
+
+`file` passes one file at a time through the shared folder, which is then a hidden, temporary folder inside the transfer folder. Names must be plain and links are refused. Both sides compare SHA-256, and a partial copy is never left under the final name. The limit is 10 minutes.
 
 ## 5. Text format
 
@@ -74,6 +81,8 @@ Changes:
 - e19
 ```
 
+- A window the AI comes back to is named again with only its changes. `full` repeats everything.
+- Untitled windows are listed with their program, except invisible helpers: tiny, click-through, never active, or owned by another window.
 - Ids follow the UI Automation RuntimeId and are never reused in a session. An old id returns `stale_ref`.
 - Unnamed containers, off-screen items and duplicate labels are omitted. Values are cut at 200 characters.
 - Password fields print `="***"`; their content is never read.
@@ -105,6 +114,7 @@ height = 800
 [server]
 images = false        # true adds the screenshot tool
 access = "full"       # "desktop" removes shell
+files = ""            # a folder here adds the file tool
 audit_log = "~/.local/state/rdp-uia-mcp/audit.jsonl"
 ```
 
@@ -115,7 +125,7 @@ audit_log = "~/.local/state/rdp-uia-mcp/audit.jsonl"
 - The audit log records typed, pasted and set text by length only. `shell` commands are logged in full.
 - With images enabled, the server keeps a copy of the screen in memory. It never writes it to disk, and the audit log records only the request.
 - Screen text is untrusted input to the AI, and the MCP instructions say so.
-- Apps that expose no UI tree, and admin windows seen from a non-admin session, give no text. `look` then suggests `ocr`, and `screenshot` if enabled.
+- Apps that expose no UI tree, and admin windows seen from a non-admin session, give no text. `look` then adds OCR, and suggests `screenshot`, if enabled, when OCR adds nothing.
 - UAC prompts, the lock screen and Ctrl+Alt+Del are on a protected desktop. Text, OCR, actions by id and `window` return `protected_screen`; `screenshot`, keys and clicks by position work.
 - Windows 10/11 allows one interactive session, so connecting takes over from a local user.
 
@@ -137,4 +147,4 @@ If neither works, the design returns for review.
 
 ## 10. Not built yet
 
-`file` (copy files both ways), `clipboard` as its own tool and a `scroll` step by id.
+`clipboard` as its own tool, and copying whole folders.

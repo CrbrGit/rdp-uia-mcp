@@ -54,13 +54,14 @@ Ask your AI in plain words, for example: "Open Notepad on the Windows machine, w
 
 | Tool | Purpose |
 |---|---|
-| `look` | Read the active window, the desktop or one element. After the first look, only changes. With `ocr`, recognize drawn text |
+| `look` | Read the active window, the desktop or one element. After the first look, only changes. Drawn text is added by OCR |
 | `find` | Search elements by name, value or role |
-| `act` | Run steps in order: press, set, toggle, select, paste, type, keys, mouse. Returns what changed |
+| `act` | Run steps in order: press, set, toggle, select, scroll, paste, type, keys, mouse. Returns what changed |
 | `wait_for` | Wait until something appears or is gone |
 | `window` | List, focus, move, minimise, maximise, restore or close windows |
 | `shell` | Run PowerShell in the session |
 | `session` | Status, connect, reconnect, disconnect |
+| `file` | Copy a file to or from Windows, only when turned on (see below) |
 | `screenshot` | One image, only when turned on (see below) |
 
 An `act` call, using ids from `look`:
@@ -88,11 +89,27 @@ Options: `--config FILE` uses another configuration file, so you can register on
 
 ## Drawn text (OCR)
 
-Games, drawing areas and custom-drawn apps may have no readable text. For those, the AI can call `look` with `ocr`, which uses the OCR built into Windows. When `look` finds almost no text in a window, or none in a web page, it suggests it.
+Games, drawing areas and custom-drawn apps may have no readable text. When `look` finds almost no text in a window, or none in a web page, it adds what the OCR built into Windows recognizes. The AI can also ask for it with `ocr`, for drawn text next to ordinary text.
 
 - It returns each line with its position, so the AI can `click` there. No image leaves Windows.
+- When it runs by itself, it leaves out text already read normally, and later reports only changes.
 - It can misread, mostly stylized text, accents and languages not installed in Windows. It does not see icons, colours or whether a box is ticked.
 - It reads what is visible on screen, including anything covering the window. It cannot read protected screens.
+
+## Copying files (optional)
+
+To let the AI copy files both ways, choose a folder in `config.toml` and restart the MCP server:
+
+```toml
+[server]
+files = "~/windows-transfer"
+```
+
+- The folder must exist. With Docker, mount it too and use its path inside the container.
+- The AI names a file in that folder and a path on Windows. It never sees the contents, so a large file costs no more tokens than a small one.
+- Only plain files directly in the folder can be copied: no subfolders and no links. Zip a folder first.
+- Existing files are kept unless the AI asks to replace them. Each copy is checked with SHA-256.
+- Windows sees one temporary copy at a time, never the folder itself.
 
 ## Screenshots (optional)
 
@@ -103,7 +120,7 @@ Protected screens cannot be read as text, and icons, pictures and colours are no
 images = true
 ```
 
-- The AI asks for an image only when it needs one. `look` suggests it along with OCR. Nothing is sent automatically.
+- The AI asks for an image only when it needs one. `look` suggests it when OCR adds nothing. Nothing is sent automatically.
 - With no arguments it returns the whole screen; `id` crops to an element or window, and `rect` to `[x, y, width, height]`. An image costs far more tokens than text, so cropping matters.
 - The reply says where the image's top left corner is on screen, so the AI can `click` at a position it sees.
 - It works even when the helper script is blocked, except for cropping by `id`.
@@ -121,7 +138,7 @@ When it is off, the tool is not listed and costs no tokens.
 ## Limits
 
 - UAC prompts, the lock screen and Ctrl+Alt+Del cannot be read as text or with OCR; the AI gets a clear error and needs [Screenshots](#screenshots-optional). Keys and clicks by position reach them. `session` `reconnect` unlocks Windows without giving the AI the password.
-- Windows of programs running as admin, opened from a session without admin rights, have no readable text. OCR, keys and clicks by position work.
+- Windows of programs running as admin, opened from a session without admin rights, have no readable text. OCR (added by itself), keys and clicks by position work.
 - Apps that draw their own interface may expose little or no text; see [Drawn text](#drawn-text-ocr).
 - Windows 10/11 allows one interactive session, so connecting takes over from a local user.
 - `type` sends real keys, which some apps autocorrect or drop (Windows 11 Notepad does both). `set` and `paste` are exact.
@@ -182,9 +199,10 @@ GitHub Actions builds and tests every push to `main` and every pull request. Pus
 | `tests/helper.ps1` | The Windows script alone: reading, setting, toggling and pressing in a small test window, hidden passwords | Windows, no RDP |
 | `tests/scenario.py` | The whole path: Notepad, menus, dialogs, exact text and accents, clipboard, `shell`, waiting, errors, restart of the script, reconnecting | A real Windows machine |
 | `tests/ocr.py` | OCR on a drawn page, clicking at a returned position, protected and minimized windows | A real Windows machine |
+| `tests/files.py` | Copying both ways, large and empty files, refused names, nothing left behind | A real Windows machine |
 | `tests/screenshot.py` | Screenshots, cropping, clicking at an image position, the Ctrl+Alt+Del screen | A real Windows machine |
 
-GitHub runs the first two on every change. The last three use your configuration file (`screenshot.py` a temporary copy) and drive that machine, so use a disposable one with Notepad closed, and run them one at a time. Each takes about a minute or less:
+GitHub runs the first two on every change. The others use your configuration file (`files.py` and `screenshot.py` a temporary copy) and drive that machine, so use a disposable one with Notepad closed, and run them one at a time. Each takes about a minute or less:
 
 ```sh
 tests/scenario.py target/release/rdp-uia-mcp

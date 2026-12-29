@@ -41,13 +41,13 @@ pub struct Snapshot {
 }
 
 /// Text the Windows OCR recognised, with the middle of each line on screen.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Ocr {
     pub lang: String,
     pub lines: Vec<OcrLine>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct OcrLine {
     pub at: [i32; 2],
     pub t: String,
@@ -65,6 +65,48 @@ pub fn ocr(o: &Ocr, max: usize) -> String {
         s.push_str(&format!("... {} more; use a larger max or a smaller scope\n", o.lines.len() - max));
     }
     s
+}
+
+impl Ocr {
+    /// The minimize, maximize and close buttons are read as letters such as "o" and "x".
+    pub fn drop_title_buttons(&mut self, top: i32) {
+        self.lines.retain(|l| l.at[1] > top + 40 || l.t.trim().chars().count() > 1 || l.t.contains(|c: char| c.is_ascii_digit()));
+    }
+}
+
+impl OcrLine {
+    fn same(&self, o: &OcrLine) -> bool {
+        self.t == o.t && (self.at[0] - o.at[0]).abs() < 5 && (self.at[1] - o.at[1]).abs() < 5
+    }
+}
+
+/// OCR that ran by itself: without what the readable text already says, and only changes when that is shorter.
+pub fn ocr_added(mut o: Ocr, trees: &[Tree], old: Option<&[OcrLine]>, max: usize) -> (String, Vec<OcrLine>) {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let known: Vec<String> = trees.iter().flat_map(|t| std::iter::once(plain(&t.title)).chain(t.n.iter().flat_map(|n| [plain(&n.n), plain(&n.v)]))).collect();
+    // Short lines must match a whole name: a drawn "1" is news even if some name contains a 1.
+    o.lines.retain(|l| {
+        let p = plain(&l.t);
+        !known.iter().any(|k| !p.is_empty() && (*k == p || p.chars().count() >= 8 && k.contains(&p)))
+    });
+    if o.lines.is_empty() && old.is_none_or(<[_]>::is_empty) {
+        return (String::new(), o.lines);
+    }
+    let all = ocr(&o, max);
+    let text = match old {
+        None => all,
+        Some(old) => {
+            let line = |sign: &str, l: &OcrLine| format!("{sign} [{},{}] {}\n", l.at[0], l.at[1], l.t.replace(char::is_control, " "));
+            let new: String = o.lines.iter().filter(|l| !old.iter().any(|p| p.same(l))).map(|l| line("+", l)).collect();
+            let gone: String = old.iter().filter(|p| !o.lines.iter().any(|l| l.same(p))).map(|l| line("-", l)).collect();
+            match new + &gone {
+                s if s.is_empty() => "ocr no changes\n".into(),
+                s if s.len() < all.len() => format!("ocr changes\n{s}"),
+                _ => all,
+            }
+        }
+    };
+    (text, o.lines)
 }
 
 const MAX_VALUE: usize = 200;
@@ -122,27 +164,40 @@ pub fn windows(list: &[Window]) -> String {
 
 /// What the AI has already been shown, per window or element.
 #[derive(Default)]
-pub struct Seen(HashMap<String, (String, Vec<Node>)>);
+pub struct Seen {
+    shown: HashMap<String, (String, Vec<Node>)>,
+    /// Shown by the previous look, so a window the AI comes back to is named again.
+    last: Vec<String>,
+}
+
+/// Enough for the windows of one task.
+const REMEMBER: usize = 20;
 
 impl Seen {
     pub fn clear(&mut self) {
-        self.0.clear();
+        *self = Self::default();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
     }
 
     pub fn render(&mut self, trees: &[Tree], full: bool, max: usize) -> String {
         let out: String = trees.iter().map(|t| self.tree(t, full, max)).collect();
-        // Popups are listed first; forgetting windows not shown keeps later output honest.
-        self.0.retain(|k, _| trees.iter().any(|t| t.rf == *k));
+        self.last = trees.iter().map(|t| t.rf.clone()).collect();
+        if self.shown.len() > REMEMBER {
+            self.shown.retain(|k, _| self.last.contains(k));
+        }
         out
     }
 
     fn tree(&mut self, t: &Tree, full: bool, max: usize) -> String {
         let all = Self::full(t, max);
-        let old = self.0.insert(t.rf.clone(), (head(t), t.n.clone()));
+        let old = self.shown.insert(t.rf.clone(), (head(t), t.n.clone()));
         match old {
             Some((h, nodes)) if !full => {
                 let changes = diff(&nodes, &t.n);
-                let title = if h == head(t) { format!("{} ", t.rf) } else { format!("{} ", head(t)) };
+                let title = if h == head(t) && self.last.contains(&t.rf) { format!("{} ", t.rf) } else { format!("{} ", head(t)) };
                 if changes.is_empty() {
                     return format!("{title}no changes\n");
                 }
@@ -267,8 +322,8 @@ mod tests {
         let mut other = tree(base());
         other.rf = "w4".into();
         assert!(seen.render(&[other], false, 150).starts_with("win w4"));
-        // w3 was not shown last time, so it is described again in full.
-        assert!(seen.render(&[tree(base())], false, 150).contains("e12 menuitem"));
+        // Back to w3: named again, but not repeated.
+        assert_eq!(seen.render(&[tree(base())], false, 150), "win w3 \"Untitled - Notepad\" focused no changes\n");
     }
 
     #[test]
@@ -295,6 +350,20 @@ mod tests {
         assert_eq!(ocr(&o(0), 9), "no text recognized\n");
         assert_eq!(ocr(&o(2), 9), "ocr en-US, may misread\n[5,0] a 0\n[5,1] a 1\n");
         assert!(ocr(&o(3), 1).ends_with("[5,0] a 0\n... 2 more; use a larger max or a smaller scope\n"));
+    }
+
+    #[test]
+    fn automatic_ocr_adds_only_what_is_new() {
+        let o = |l: &[(i32, &str)]| Ocr { lang: "en-US".into(), lines: l.iter().map(|(y, t)| OcrLine { at: [5, *y], t: (*t).into() }).collect() };
+        let t = [tree(base())];
+        let (s, old) = ocr_added(o(&[(1, "Untitled - Notepad"), (2, "File"), (3, "Score: 10"), (4, "1")]), &t, None, 9);
+        assert_eq!(s, "ocr en-US, may misread\n[5,3] Score: 10\n[5,4] 1\n");
+        assert_eq!(ocr_added(o(&[(4, "Score: 10"), (4, "1")]), &t, Some(&old), 9).0, "ocr no changes\n");
+        assert_eq!(ocr_added(o(&[(3, "Score: 10"), (4, "1"), (9, "Won")]), &t, Some(&old), 9).0, "ocr changes\n+ [5,9] Won\n");
+        assert_eq!(ocr_added(o(&[(2, "File")]), &t, None, 9).0, "");
+        let mut b = o(&[(110, "x"), (110, "7"), (200, "x")]);
+        b.drop_title_buttons(100);
+        assert_eq!(b.lines.iter().map(|l| l.t.as_str()).collect::<Vec<_>>(), ["7", "x"]);
     }
 
     #[test]

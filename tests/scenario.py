@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """End-to-end checks against a disposable Windows host. Creates and deletes %TEMP%\\rdpmcp-test.txt."""
-import re, sys, time
+import base64, re, sys, time
 from live import Client
 
 c = Client([sys.argv[1] if len(sys.argv) > 1 else "target/debug/rdp-uia-mcp"])
@@ -17,6 +17,7 @@ start = time.time()
 t, e = c.call("session", op="connect"); show("connect", not e, t)
 if e: sys.exit(1)
 t, e = c.call("look"); show("first look is not the script's own console", "conhost" not in t and "PowerShell" not in t, t)
+show("first look tells about other windows", "other windows" in t, t)
 c.call("shell", command=f"Remove-Item {PATH} -ErrorAction SilentlyContinue")
 if c.call("shell", command="@(Get-Process notepad -ErrorAction SilentlyContinue).Count")[0] != "0": sys.exit("Notepad is already open on the host; close it first, this test ends Notepad")
 t, e = c.call("window", op="list"); show("helper window hidden", "PowerShell" not in t, t)
@@ -56,6 +57,28 @@ t, e = do({"do": "key", "keys": "enter"}, {"do": "wait", "text": "Restore Defaul
 t, e = do({"do": "key", "keys": "esc"}, look=False); show("dialog closed", not e, t)
 do(*RUN, look=False); t, e = do({"do": "set", "id": ref("Open:", "edit"), "value": "control folders"}, {"do": "key", "keys": "enter"}, {"do": "wait", "text": "Restore Defaults"}); show("set works in the Run box", not e and "Restore Defaults" in t, t)
 do({"do": "key", "keys": "esc"}, look=False)
+
+# A folder window to scroll, and an untitled window.
+def window(pattern):
+    for _ in range(40):
+        t, _ = c.call("window", op="list"); m = re.search(pattern, t)
+        if m: return m[1], t
+        time.sleep(0.25)
+    return None, t
+c.call("shell", command=r"Start-Process explorer C:\Windows\System32"); w, t = window(r'(w\d+) "System32')
+if w: c.call("window", op="focus", id=w); c.call("wait_for", query="Date modified"); t, _ = c.call("look", max=400, full=True)
+row = re.search(r"(e\d+) listitem", t)
+if not (w and row): show("folder opened", False, t)
+else:
+    t, e = do({"do": "scroll", "id": row[1]}); m = re.search(r"step 1 at ([\d.]+)%", t); show("scroll one page shows new rows", not e and m and re.search(r"e\d+ listitem", t), t)
+    r = re.findall(r"(e\d+) listitem", c.call("look", full=True)[0]); t, e = do({"do": "scroll", "id": r[-1], "n": 50}, look=False); show("scroll back to the top", "at the top" in t, t)
+    t, e = c.call("window", op="close", id=w); show("close says what is left", not e and t.startswith("closed; "), t)
+FORM = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $b = New-Object Windows.Forms.Button; $b.Text = 'Only button'; $f.Controls.Add($b); [void]$f.ShowDialog()"
+c.call("shell", command=f"Start-Process conhost -ArgumentList 'powershell -NoProfile -WindowStyle Hidden -EncodedCommand {base64.b64encode(FORM.encode('utf-16-le')).decode()}'")
+w, t = window(r'(w\d+) "" .*untitled, from powershell'); show("untitled window listed with its program", bool(w), t); show("no other untitled windows listed", t.count("untitled") == 1, t)
+if w:
+    t, e = c.call("window", op="focus", id=w); show("focus shows the window", not e and "Only button" in t, t)
+    t, e = c.call("window", op="close", id=w); show("untitled window closed", t.startswith("closed"), t)
 
 t, e = c.call("shell", command="Get-Item C:\\nope"); show("shell error reported", "error:" in t, t)
 t, e = c.call("shell", command="cmd /c exit 3"); show("exit code reported", "exit code 3" in t, t)

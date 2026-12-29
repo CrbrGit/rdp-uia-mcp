@@ -68,6 +68,36 @@ function Read-Pixels($area) {
   } finally { $ms.Dispose(); $shot.Dispose(); if ($big) { $big.Dispose() } }
 }
 
+# Copies one file to or from the shared folder. The hash is of what was read, so the server can check what arrived.
+function Copy-One($a) {
+  $path = [Environment]::ExpandEnvironmentVariables([string]$a.path); $share = "$Dir\file"
+  if (-not [IO.Path]::IsPathRooted($path)) { throw 'path must be a full Windows path' }
+  if ($a.put) {
+    if ([IO.Directory]::Exists($path)) { $path = Join-Path $path $a.name }
+    if ([IO.File]::Exists($path) -and -not $a.replace) { return @{ exists = $path } }
+    $from = $share; $to = "$path.rdpmcp-part"
+  } else {
+    if (-not [IO.File]::Exists($path)) { throw 'no such file (folders cannot be copied; zip them first)' }
+    $from = $path; $to = $share
+  }
+  $end = [DateTime]::UtcNow.AddMilliseconds($a.timeout_ms); $sha = [Security.Cryptography.SHA256]::Create(); $size = 0L; $done = $false
+  $in = New-Object IO.FileStream $from, 'Open', 'Read', 'ReadWrite'
+  try {
+    $out = New-Object IO.FileStream $to, 'Create', 'Write'
+    try {
+      $b = New-Object byte[] 1048576
+      while (($n = $in.Read($b, 0, $b.Length)) -gt 0) {
+        $out.Write($b, 0, $n); [void]$sha.TransformBlock($b, 0, $n, $null, 0); $size += $n
+        if ([DateTime]::UtcNow -gt $end) { throw 'the copy took too long' }
+      }
+      [void]$sha.TransformFinalBlock($b, 0, 0)
+    } finally { $out.Dispose() }
+    if ($a.put) { if ([IO.File]::Exists($path)) { [IO.File]::Replace($to, $path, [NullString]::Value) } else { [IO.File]::Move($to, $path) } }
+    $done = $true
+  } finally { $in.Dispose(); if ($a.put -and -not $done) { [IO.File]::Delete($to) } }
+  return @{ path = $path; size = $size; sha256 = ([BitConverter]::ToString($sha.Hash) -replace '-').ToLower() }
+}
+
 while ($true) {
   $json = [H]::Receive()
   if ($null -eq $json) { break }
@@ -78,6 +108,10 @@ while ($true) {
   } elseif ($q.op -eq 'ocr') {
     try { $r = @{ id = $q.id; ok = (Read-Pixels @($q.args.rect)) } } catch { $r = @{ id = $q.id; err = @{ code = 'failed'; msg = "$_" } } }
     [H]::Send((ConvertTo-Json $r -Compress -Depth 6))
+  } elseif ($q.op -eq 'copy') {
+    try { $r = @{ id = $q.id; ok = (Copy-One $q.args) } } catch { $e = $_.Exception; if ($e.InnerException) { $e = $e.InnerException }
+      $r = @{ id = $q.id; err = @{ code = $(if ($e -is [UnauthorizedAccessException]) { 'access_denied' } else { 'failed' }); msg = $e.Message } } }
+    [H]::Send((ConvertTo-Json $r -Compress))
   } else { [H]::Send([H]::Handle($json)) }
 }
 [Environment]::Exit(0)
