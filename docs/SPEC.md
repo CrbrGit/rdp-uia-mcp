@@ -85,7 +85,7 @@ Changes:
 - UI reads have a 5 s limit on their own thread. `shell` runs in one PowerShell runspace inside the script, so variables persist.
 - If the script dies it is restarted on the next call, and all ids become stale.
 
-Errors: `config`, `not_connected`, `cert_untrusted`, `script_blocked`, `script_stopped`, `stale_ref`, `unsupported`, `access_denied`, `timeout`, `disabled`, `failed`.
+Errors: `config`, `not_connected`, `cert_untrusted`, `script_blocked`, `script_stopped`, `stale_ref`, `unsupported`, `access_denied`, `protected_screen`, `timeout`, `disabled`, `failed`.
 
 ## 7. Configuration
 
@@ -115,7 +115,8 @@ audit_log = "~/.local/state/rdp-uia-mcp/audit.jsonl"
 - The audit log records typed, pasted and set text by length only. `shell` commands are logged in full.
 - With images enabled, the server keeps a copy of the screen in memory. It never writes it to disk, and the audit log records only the request.
 - Screen text is untrusted input to the AI, and the MCP instructions say so.
-- Admin windows, UAC prompts, the lock screen and apps that expose no UI tree give no text. For apps, `look` then suggests `ocr`, and `screenshot` if enabled. OCR cannot read protected screens.
+- Apps that expose no UI tree, and admin windows seen from a non-admin session, give no text. `look` then suggests `ocr`, and `screenshot` if enabled.
+- UAC prompts, the lock screen and Ctrl+Alt+Del are on a protected desktop. Text, OCR, actions by id and `window` return `protected_screen`; `screenshot`, keys and clicks by position work.
 - Windows 10/11 allows one interactive session, so connecting takes over from a local user.
 
 ## 9. Feasibility tests

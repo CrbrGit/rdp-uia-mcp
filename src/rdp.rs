@@ -550,7 +550,11 @@ impl Session {
             match timeout(step, self.replies.recv()).await {
                 Ok(Some(mut v)) if v["id"] == id => {
                     if let Some(e) = v.get("err") {
-                        return Err(fail(e["code"].as_str().unwrap_or("failed"), e["msg"].as_str().unwrap_or("")));
+                        let mut f = fail(e["code"].as_str().unwrap_or("failed"), e["msg"].as_str().unwrap_or(""));
+                        if f.code == "protected_screen" {
+                            f.msg.push_str(if self.images { "; use screenshot without id to see it" } else { "; seeing it needs images = true in the server's configuration" });
+                        }
+                        return Err(f);
                     }
                     return Ok(v["ok"].take());
                 }

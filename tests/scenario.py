@@ -46,6 +46,8 @@ t, _ = c.call("look", full=True); m = re.search(r'(e\d+) checkbox "Show recently
 if m:
     want = "off" if m[2] == "on" else "on"
     t, e = do({"do": "toggle", "id": m[1]}); show("checkbox toggles", re.search(rf"~ {m[1]} (focused )?{want}", t) is not None, t)
+fo = re.search(r'(w\d+) "File Explorer Options"', c.call("window", op="list")[0])
+r = [c.call("window", op=op, id=fo[1] if fo else "") for op in ("max", "restore", "min", "restore")]; show("maximize, minimize and restore", not any(e for _, e in r), str(r))
 t, e = do({"do": "invoke", "id": ref("Cancel", "button")}); show("dialog cancelled", not e, t)
 
 RUN = [{"do": "key", "keys": "win+r"}, {"do": "wait", "text": "Run"}]

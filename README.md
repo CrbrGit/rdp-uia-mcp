@@ -96,7 +96,7 @@ Games, drawing areas and custom-drawn apps may have no readable text. For those,
 
 ## Screenshots (optional)
 
-Protected screens cannot be read as text, and icons, pictures and colours are not text. It is tested with a drawing-only window and the Ctrl+Alt+Del screen; UAC prompts and the lock screen should work the same way but are not tested yet. For those, turn on the `screenshot` tool in `config.toml` and restart the MCP server:
+Protected screens cannot be read as text, and icons, pictures and colours are not text. It is tested with a drawing-only window, UAC prompts, the lock screen and the Ctrl+Alt+Del screen. For those, turn on the `screenshot` tool in `config.toml` and restart the MCP server:
 
 ```toml
 [server]
@@ -120,7 +120,8 @@ When it is off, the tool is not listed and costs no tokens.
 
 ## Limits
 
-- Admin windows opened from a non-admin session, UAC prompts and the lock screen cannot be read as text.
+- UAC prompts, the lock screen and Ctrl+Alt+Del cannot be read as text or with OCR; the AI gets a clear error and needs [Screenshots](#screenshots-optional). Keys and clicks by position reach them. `session` `reconnect` unlocks Windows without giving the AI the password.
+- Windows of programs running as admin, opened from a session without admin rights, have no readable text. OCR, keys and clicks by position work.
 - Apps that draw their own interface may expose little or no text; see [Drawn text](#drawn-text-ocr).
 - Windows 10/11 allows one interactive session, so connecting takes over from a local user.
 - `type` sends real keys, which some apps autocorrect or drop (Windows 11 Notepad does both). `set` and `paste` are exact.
@@ -189,7 +190,7 @@ GitHub runs the first two on every change. The last three use your configuration
 tests/scenario.py target/release/rdp-uia-mcp
 ```
 
-Tested so far on one Windows 11 machine (build 26100), with the ARM program and with the Intel/AMD Docker image under Rosetta. Not tested yet: UAC prompts, the lock screen, other Windows versions.
+Tested so far on one Windows 11 machine (build 26100), with the ARM program and with the Intel/AMD Docker image under Rosetta. UAC prompts (Yes/No and password), the lock screen and an account without admin rights were tested by hand. Not tested yet: other Windows versions.
 
 ## License
 

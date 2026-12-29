@@ -98,7 +98,7 @@ Start-Process $x "--user-data-dir=$d\\u --no-first-run --no-default-browser-chec
     before = shot(c, "before")[1]
     c.call("act", steps=[{"do": "key", "keys": "ctrl+alt+delete"}], look=False); time.sleep(2)
     t, im = shot(c, "protected"); diff = sum(a != b for a, b in zip(before[2], im[2])) if im else 0
-    show("protected desktop visible in the image", diff > 400, (t, diff)); t, _ = c.call("look"); show("look suggests a screenshot there", "screenshot" in t, t)
+    show("protected desktop visible in the image", diff > 400, (t, diff)); t, _ = c.call("look"); show("look suggests a screenshot there", "protected_screen" in t and "use screenshot" in t, t)
     c.call("act", steps=[{"do": "key", "keys": "esc"}], look=False); time.sleep(2)
     t, im = shot(c, "after"); diff = sum(a != b for a, b in zip(before[2], im[2])) if im else 999
     show("keyboard works there: esc returns to the desktop", diff < 100, (t, diff))

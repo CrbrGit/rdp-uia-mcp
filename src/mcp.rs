@@ -176,11 +176,7 @@ impl Live {
     /// Text recognised from pixels, by the OCR that ships with Windows.
     async fn ocr(&mut self, cfg: &Config, scope: &str, max: usize) -> Result<String, Fail> {
         let s = self.session(cfg).await?;
-        let rect = if scope == "desktop" {
-            json!([0, 0, s.size.0, s.size.1])
-        } else {
-            s.call("rect", json!({"ref": scope}), CALL).await?["rect"].take()
-        };
+        let rect = s.call("rect", json!({"ref": scope}), CALL).await?["rect"].take();
         s.settle(Duration::from_millis(250), Duration::from_secs(2)).await;
         let v = s.call("ocr", json!({"rect": rect}), Duration::from_secs(30)).await?;
         let found: ui::Ocr = serde_json::from_value(v).map_err(|e| fail("failed", format!("bad reply from the script: {e}")))?;
@@ -216,7 +212,7 @@ impl Live {
             let late = match self.snap(cfg, "", true).await {
                 Ok(s) if ui::appeared(&s.wins, text) => return Ok(()),
                 Ok(_) => fail("timeout", "the text did not appear"),
-                Err(e) if matches!(e.code.as_str(), "stale_ref" | "timeout" | "failed" | "access_denied") => e,
+                Err(e) if matches!(e.code.as_str(), "stale_ref" | "timeout" | "failed" | "access_denied" | "protected_screen") => e,
                 Err(e) => return Err(e),
             };
             if Instant::now() >= end {
@@ -390,7 +386,14 @@ impl Live {
                 let (q, gone) = (need(a, "query")?, flag(a, "gone", false));
                 let end = Instant::now() + Duration::from_secs(int(a, "timeout").unwrap_or(10).clamp(1, 120) as u64);
                 loop {
-                    let snap = self.snap(cfg, "", true).await?;
+                    let snap = match self.snap(cfg, "", true).await {
+                        // It may go away in time.
+                        Err(e) if e.code == "protected_screen" && Instant::now() < end => {
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            continue;
+                        }
+                        r => r?,
+                    };
                     let title = snap.wins.iter().find(|w| w.title.to_lowercase().contains(&q.to_lowercase()));
                     let hits = ui::find(&snap.wins, q, "");
                     match (gone, hits.first(), title) {

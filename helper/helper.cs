@@ -56,7 +56,7 @@ public static class H {
     object id = q["id"]; string op = (string)q["op"]; Dictionary<string, object> a = (Dictionary<string, object>)q["args"];
     object ok = null; string code = null, msg = null; string act = S(a, "do");
     Thread t = new Thread(delegate() {
-      try { ok = op == "snap" ? Snap(a) : op == "do" ? Do(a) : op == "win" ? Win(a) : op == "layout" ? Layout() : op == "clip" ? Clip(a) : op == "rect" ? Area(a) : null; if (ok == null) { code = "failed"; msg = "unknown op " + op; } }
+      try { if (op == "snap" || op == "do" || op == "win" || op == "rect") Reachable(); ok = op == "snap" ? Snap(a) : op == "do" ? Do(a) : op == "win" ? Win(a) : op == "layout" ? Layout() : op == "clip" ? Clip(a) : op == "rect" ? Area(a) : null; if (ok == null) { code = "failed"; msg = "unknown op " + op; } }
       catch (Fail e) { code = e.Code; msg = e.Message; }
       catch (ElementNotAvailableException) { code = "stale_ref"; msg = "that element no longer exists; look again"; }
       catch (ElementNotEnabledException) { code = "unsupported"; msg = "the element is disabled"; }
@@ -200,6 +200,7 @@ public static class H {
   // Where an element or window is on screen, for screenshots and OCR. No id means the active window.
   static object Area(Dictionary<string, object> a) {
     string rf = S(a, "ref"); RECT w;
+    if (rf == "desktop") return D("rect", new int[] { GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79) });
     if (rf == "" || rf.StartsWith("w")) {
       IntPtr h = rf == "" ? GetForegroundWindow() : Hwnd(rf); if (h == IntPtr.Zero) throw new Fail("unsupported", "no active window"); if (IsIconic(h)) throw new Fail("unsupported", "the window is minimized");
       if (DwmGetWindowAttribute(h, 9, out w, 16) != 0) GetWindowRect(h, out w); // without the invisible resize border
@@ -252,6 +253,23 @@ public static class H {
   }
 
   // ---- Windows
+  // UAC prompts, the lock screen and Ctrl+Alt+Del are on another desktop, where this script sees nothing and clicks
+  // meant for a window would land on the prompt. Leaving it takes Windows a moment, so ask again before giving up.
+  static void Reachable() {
+    for (int i = 0; i < 10; i++) {
+      IntPtr d = OpenInputDesktop(0, false, 1);
+      if (d != IntPtr.Zero) {
+        StringBuilder s = new StringBuilder(64); uint n; bool ok = GetUserObjectInformation(d, 2, s, 128, out n); CloseDesktop(d);
+        if (!ok || s.ToString() == "Default") return;
+      }
+      Thread.Sleep(100);
+    }
+    throw new Fail("protected_screen", "Windows shows a protected screen (UAC prompt, lock screen or Ctrl+Alt+Del) that text and OCR cannot read; keys and clicks by position still reach it");
+  }
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+  [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr d);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr o, int i, StringBuilder s, uint n, out uint need);
   // The script's own hidden console can stay the active window after it starts, so hand over to the window below it, or the desktop.
   static void LeaveFront() {
     IntPtr me = GetConsoleWindow(); if (me == IntPtr.Zero || GetForegroundWindow() != me) return;
@@ -332,6 +350,12 @@ public static class H {
     uint p; long l = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), out p)).ToInt64();
     return D("us", (l & 0xFFFFFFFF) == 0x04090409 && (GetKeyState(0x14) & 1) == 0);
   }
+  // Windows ignores these requests for a window that runs as admin when this script does not, without any error.
+  delegate bool Check();
+  static void Expect(Check done, string what) {
+    for (int i = 0; i < 20; i++) { if (done()) return; Thread.Sleep(50); }
+    throw new Fail("access_denied", "the window did not " + what + "; if it runs as admin, use keys such as alt+f4 or win+down, or click its buttons by position");
+  }
   static object Win(Dictionary<string, object> a) {
     string op = S(a, "op"); if (op == "list") return D("list", List());
     IntPtr h = Hwnd(S(a, "ref"));
@@ -344,13 +368,13 @@ public static class H {
         }
         if (GetForegroundWindow() != h) throw new Fail("access_denied", "Windows refused to bring this window to the front");
         break;
-      case "min": ShowWindowAsync(h, 6); break;
-      case "max": ShowWindowAsync(h, 3); break;
-      case "restore": ShowWindowAsync(h, 9); break;
-      case "close": PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); break;
+      case "min": ShowWindowAsync(h, 6); Expect(delegate() { return IsIconic(h); }, "minimize"); break;
+      case "max": ShowWindowAsync(h, 3); Expect(delegate() { return IsZoomed(h); }, "maximize"); break;
+      case "restore": bool small = IsIconic(h); ShowWindowAsync(h, 9); Expect(delegate() { return !IsIconic(h) && (small || !IsZoomed(h)); }, "restore"); break;
+      case "close": bool sent = PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); Expect(delegate() { return sent; }, "accept the close request"); break;
       case "move":
         object[] r = a.ContainsKey("rect") ? a["rect"] as object[] : null; if (r == null || r.Length != 4) throw new Fail("failed", "move needs rect [x,y,width,height]");
-        SetWindowPos(h, IntPtr.Zero, Convert.ToInt32(r[0]), Convert.ToInt32(r[1]), Convert.ToInt32(r[2]), Convert.ToInt32(r[3]), 0x14); break;
+        bool moved = SetWindowPos(h, IntPtr.Zero, Convert.ToInt32(r[0]), Convert.ToInt32(r[1]), Convert.ToInt32(r[2]), Convert.ToInt32(r[3]), 0x14); Expect(delegate() { return moved; }, "move"); break;
       default: throw new Fail("failed", "unknown window op " + op);
     }
     return D("done", true);
