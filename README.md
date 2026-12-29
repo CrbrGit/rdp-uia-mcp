@@ -19,7 +19,7 @@ Many remote-control tools for AI rely on screenshots. That works, but every imag
 - **Small:** short lines, then only changes. Few tools with short descriptions, because every session pays for those too.
 - **Few round trips:** one `act` call runs several steps, can wait for a window or text to appear, and reports the result.
 - **Nothing to install:** RDP cannot provide the text (we tested: it carries only images), so a temporary script reads it, using only what Windows ships with.
-- **Pixels as a fallback:** for drawn text there is OCR, and for the rest optional screenshots, both only when the AI asks.
+- **Pixels as a fallback:** for drawn text there is OCR, and for the rest optional screenshots, only when the AI asks.
 
 The price: it depends on applications exposing their interface, and it needs that script to be allowed to run. See [Limits](#limits). For measurements, see [Comparison](#comparison).
 
@@ -146,26 +146,52 @@ When it is off, the tool is not listed and costs no tokens.
 
 ## Comparison
 
-Estimated tokens for the same four tasks on the same Windows 11 machine, in December 2026, against two other open source projects:
+Against two other open source projects, [agent-rdp](https://github.com/thisnick/agent-rdp) 0.6.5 and [win-rdp-mcp](https://github.com/stubbedev/win-rdp-mcp) 0.3.5, on the same Windows 11 machine in December 2026, with rdp-uia-mcp 0.4.0.
 
-| Task | rdp-uia-mcp | [agent-rdp](https://github.com/thisnick/agent-rdp) 0.6.5 | [win-rdp-mcp](https://github.com/stubbedev/win-rdp-mcp) 0.3.5 |
+### An AI working by itself
+
+Each run is a new Claude Code session (Claude Opus 5.6) that has only one of the tools and knows nothing about this project. Medians of three runs:
+
+| Task | | rdp-uia-mcp | agent-rdp | win-rdp-mcp |
+|---|---|---|---|---|
+| Write and save a note in Notepad, then read a checkbox in a settings dialog | Tokens | **44,000** | 119,000 | 177,000 |
+| | Cost | **$0.07** | $0.24 | $0.24 |
+| | Calls | **9** | 11 | 30 |
+| | Time | **27 s** | 49 s | 31 s |
+| Find a file's size in System32 | Tokens | **19,000** | 76,000 | 52,000 |
+| | Cost | **$0.05** | $0.13 | $0.08 |
+| | Calls | **2** | 6 | 4 |
+| | Time | 14 s | 26 s | **7 s** |
+| Press a drawn button on a web page and read the drawn result | Tokens | **28,000** | 62,000 | 57,000 |
+| | Cost | **$0.04** | $0.14 | $0.09 |
+| | Calls | **4** | 5 | 6 |
+| | Time | 18 s | 16 s | **9 s** |
+| Correct, checked on Windows | | 9/9 | 9/9 | 9/9 |
+
+- All three are reliable here. The difference is cost, and win-rdp-mcp is faster on short tasks: ours spends about 7 s connecting and starting its script in each new session.
+- Tokens are everything the model read, including Claude Code's own prompt and text read again from the cache on each turn. Cost is what Claude Code reports, and counts cached text at its lower price.
+- All got the same prompts, which ask to use the desktop rather than a shell. The shell tools of the two MCP servers were turned off, and all their other tools were loaded from the start.
+- agent-rdp is a command-line tool, so its sessions had a terminal limited to it and a few text filters, file reading for its screenshots, and its own guide. It was connected beforehand, so its times leave that out.
+
+### The same steps, scripted
+
+Tokens for each tool's cheapest working route we found, without an AI choosing the steps:
+
+| Task | rdp-uia-mcp | agent-rdp | win-rdp-mcp |
 |---|---|---|---|
 | Write and save a note in Notepad | 490 | 930 | 1,160 |
 | Change a checkbox in a settings dialog, check it, cancel | 390 | 2,100 | 1,090 |
 | Find a file's size in System32 (4,587 items) | 130 | 220 | 2,570 |
-| Press a drawn button on a web page and read the drawn result | 400 (OCR) | 460 (OCR) | 2,010 (images) |
-| Tool descriptions or guide, once per session | 1,050 | 3,100 | 5,500 |
-| **Total** | **2,460** | **6,810** | **12,330** |
-| Calls | 11 | 17 | 21 |
+| Press a drawn button on a web page and read the drawn result | 380 (OCR) | 460 (OCR) | 2,010 (images) |
+| Tool descriptions or guide, once per session | 1,140 | 3,130 | 5,460 |
+| **Total** | **2,530** | **6,840** | **12,280** |
+| Calls | 9 | 17 | 21 |
 
-How to read this:
+- Medians of three runs with nearly identical counts. All three completed every task each time.
+- Counted with the `o200k_base` tokenizer, and images as width × height / 750. Other models count differently, so trust the ratios more than the numbers.
+- In win-rdp-mcp, typing directly into Notepad gave wrong characters on this machine, so the figure is for pasting.
 
-- We made this comparison ourselves, and scripted the steps for all three. An AI choosing its own steps may use more with any of them.
-- Tokens are counted with the `o200k_base` tokenizer, and images as width × height / 750. Other models count differently, so trust the ratios more than the numbers.
-- Tasks were run three times with nearly identical counts, except three figures from single runs: our OCR result, agent-rdp's file size and win-rdp-mcp's Notepad. For the other two projects we used the cheapest working route we found.
-- All three completed every task. In win-rdp-mcp, typing directly into Notepad gave wrong characters on this machine, so the figure is for pasting.
-- Without OCR, using screenshots, our drawn-page task costs 1,440.
-- Speed is not compared, because most of the time was fixed pauses in our scripts.
+We made both comparisons ourselves, on one machine, with few runs and tasks we chose.
 
 ## Building
 
