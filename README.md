@@ -11,6 +11,18 @@ e27 button "Bold (Ctrl+B)" off
 
 After the first look, only changes are sent.
 
+## Why text
+
+Many remote-control tools for AI rely on screenshots. That works, but every image costs many tokens, and the AI has to guess names, states and click positions from pixels. Windows already knows all of that: UI Automation, the interface screen readers use, gives exact names, values and states.
+
+- **Exact:** the AI reads `checkbox "Wrap" on` instead of judging a picture, and presses an element by id instead of aiming at coordinates.
+- **Small:** short lines, then only changes. Few tools with short descriptions, because every session pays for those too.
+- **Few round trips:** one `act` call runs several steps, can wait for a window or text to appear, and reports the result.
+- **Nothing to install:** RDP cannot provide the text (we tested: it carries only images), so a temporary script reads it, using only what Windows ships with.
+- **Pixels as a fallback:** for drawn text there is OCR, and for the rest optional screenshots, both only when the AI asks.
+
+The price: it depends on applications exposing their interface, and it needs that script to be allowed to run. See [Limits](#limits). For measurements, see [Comparison](#comparison).
+
 ## What Windows needs
 
 Remote Desktop turned on and an account allowed to use it. Nothing is installed.
@@ -114,6 +126,29 @@ When it is off, the tool is not listed and costs no tokens.
 - `type` sends real keys, which some apps autocorrect or drop (Windows 11 Notepad does both). `set` and `paste` are exact.
 - `paste` restores clipboard text afterwards, but not a copied image or file.
 
+## Comparison
+
+Estimated tokens for the same four tasks on the same Windows 11 machine, in December 2026, against two other open source projects:
+
+| Task | rdp-uia-mcp | [agent-rdp](https://github.com/thisnick/agent-rdp) 0.6.5 | [win-rdp-mcp](https://github.com/stubbedev/win-rdp-mcp) 0.3.5 |
+|---|---|---|---|
+| Write and save a note in Notepad | 490 | 930 | 1,160 |
+| Change a checkbox in a settings dialog, check it, cancel | 390 | 2,100 | 1,090 |
+| Find a file's size in System32 (4,587 items) | 130 | 220 | 2,570 |
+| Press a drawn button on a web page and read the drawn result | 400 (OCR) | 460 (OCR) | 2,010 (images) |
+| Tool descriptions or guide, once per session | 1,050 | 3,100 | 5,500 |
+| **Total** | **2,460** | **6,810** | **12,330** |
+| Calls | 11 | 17 | 21 |
+
+How to read this:
+
+- We made this comparison ourselves, and scripted the steps for all three. An AI choosing its own steps may use more with any of them.
+- Tokens are counted with the `o200k_base` tokenizer, and images as width × height / 750. Other models count differently, so trust the ratios more than the numbers.
+- Tasks were run three times with nearly identical counts, except three figures from single runs: our OCR result, agent-rdp's file size and win-rdp-mcp's Notepad. For the other two projects we used the cheapest working route we found.
+- All three completed every task. In win-rdp-mcp, typing directly into Notepad gave wrong characters on this machine, so the figure is for pasting.
+- Without OCR, using screenshots, our drawn-page task costs 1,440.
+- Speed is not compared, because most of the time was fixed pauses in our scripts.
+
 ## Building
 
 With Docker only, on Linux:
@@ -138,9 +173,23 @@ Libraries are downloaded during the build at the versions in `Cargo.lock`; none 
 
 GitHub Actions builds and tests every push to `main` and every pull request. Pushing a tag such as `v0.1.0` also publishes the programs and the Docker image. Dependabot updates are merged by themselves once all checks pass, except updates to the workflow's own actions, which need a manual merge. These checks do not include a real RDP connection, so run `tests/scenario.py` before tagging a release.
 
-### Tests against a real Windows machine
+### Tests
 
-`tests/scenario.py` uses your configuration file and drives that machine: use a disposable one, with Notepad closed. `tests/ocr.py` does the same for OCR, and `tests/screenshot.py` for screenshots, with a temporary copy of your configuration. `tests/helper.ps1` checks the Windows script alone and runs on Windows without RDP.
+| Test | Checks | Needs |
+|---|---|---|
+| `docker/cargo.sh test --locked` | Text format, changes, key names, channel messages, image cropping, log redaction, size of the tool descriptions | Docker |
+| `tests/helper.ps1` | The Windows script alone: reading, setting, toggling and pressing in a small test window, hidden passwords | Windows, no RDP |
+| `tests/scenario.py` | The whole path: Notepad, menus, dialogs, exact text and accents, clipboard, `shell`, waiting, errors, restart of the script, reconnecting | A real Windows machine |
+| `tests/ocr.py` | OCR on a drawn page, clicking at a returned position, protected and minimized windows | A real Windows machine |
+| `tests/screenshot.py` | Screenshots, cropping, clicking at an image position, the Ctrl+Alt+Del screen | A real Windows machine |
+
+GitHub runs the first two on every change. The last three use your configuration file (`screenshot.py` a temporary copy) and drive that machine, so use a disposable one with Notepad closed, and run them one at a time. Each takes about a minute or less:
+
+```sh
+tests/scenario.py target/release/rdp-uia-mcp
+```
+
+Tested so far on one Windows 11 machine (build 26100), with the ARM program and with the Intel/AMD Docker image under Rosetta. Not tested yet: UAC prompts, the lock screen, other Windows versions.
 
 ## License
 
